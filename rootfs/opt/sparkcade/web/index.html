@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>SparkCade</title>
+<style>
+  :root {
+    --bg: #07080d; --panel: #11131c; --panel2: #191c28; --line: #2a2f42;
+    --text: #eef0f7; --dim: #8d93a8; --accent: #00e5ff; --accent2: #ff2bd6;
+    --danger: #ff4d5e; --ok: #3ddc84;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--text); overflow: hidden;
+    font: 16px/1.4 "Inter", "Noto Sans", system-ui, sans-serif; user-select: none; touch-action: none; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+
+  /* waiting / offline screen */
+  #wait { position: fixed; inset: 0; display: none; place-items: center; background: var(--bg); text-align: center; }
+  #wait.show { display: grid; }
+  #wait .ring { width: 72px; height: 72px; margin: 0 auto 20px; border-radius: 50%;
+    border: 4px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  #wait h1 { font-size: 22px; margin: 0 0 6px; } #wait p { color: var(--dim); margin: 0; }
+
+  /* ops overlay */
+  #ops { position: fixed; inset: 0; display: none; background: rgba(4,5,9,.92); backdrop-filter: blur(6px);
+    touch-action: auto; z-index: 10; }
+  #ops.show { display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .bar h1 { font-size: 20px; margin: 0; flex: 1; letter-spacing: .04em; }
+  .bar h1 b { color: var(--accent); }
+  .tabs { display: flex; gap: 6px; padding: 10px 14px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+  .tab { padding: 12px 18px; border-radius: 10px; background: var(--panel2); color: var(--dim); font-weight: 600;
+    border: 1px solid transparent; white-space: nowrap; }
+  .tab.on { color: var(--text); border-color: var(--accent); }
+  .body { flex: 1; overflow-y: auto; padding: 18px; padding-bottom: 300px; }
+  .sec { display: none; max-width: 860px; margin: 0 auto; } .sec.on { display: block; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); margin: 0 0 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row + .row { margin-top: 10px; }
+  .grow { flex: 1; min-width: 160px; }
+  label.f { display: block; color: var(--dim); font-size: 13px; margin: 10px 0 6px; }
+  button, .btn { font: inherit; font-weight: 600; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 18px; min-height: 52px; cursor: pointer; }
+  button:active { transform: scale(.97); }
+  button.pri { background: var(--accent); color: #001318; border-color: var(--accent); }
+  button.danger { border-color: var(--danger); color: var(--danger); }
+  button.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  input[type=text], input[type=number], select { font: inherit; color: var(--text); background: #0b0d14;
+    border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-height: 52px; width: 100%; }
+  input:focus, select:focus { outline: 2px solid var(--accent); }
+  input[type=range] { width: 100%; height: 40px; accent-color: var(--accent); }
+  input[type=color] { width: 64px; height: 52px; border: 1px solid var(--line); border-radius: 10px; background: none; padding: 4px; }
+  .game { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); margin-top: 8px; }
+  .game .t { flex: 1; min-width: 0; } .game .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .game .t small { color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; }
+  .game.cur { border-color: var(--ok); }
+  .pill { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: var(--ok); color: #00210f; font-weight: 700; }
+  .orient { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .orient button { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 6px; }
+  .orient i { display: block; border: 3px solid currentColor; border-radius: 4px; }
+  .msg { min-height: 22px; margin-top: 10px; color: var(--dim); } .msg.err { color: var(--danger); } .msg.ok { color: var(--ok); }
+  .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; } .kv div:nth-child(odd) { color: var(--dim); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .orient { grid-template-columns: repeat(2, 1fr); } }
+
+  /* PIN pad */
+  #pin { position: fixed; inset: 0; display: none; place-items: center; z-index: 20; background: rgba(4,5,9,.96); }
+  #pin.show { display: grid; }
+  #pin .box { width: 320px; text-align: center; }
+  #pin .dots { font-size: 34px; letter-spacing: 12px; height: 50px; margin: 10px 0 16px; color: var(--accent); }
+  #pin .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  #pin .pad button { font-size: 24px; min-height: 70px; }
+
+  /* on-screen keyboard */
+  #osk { position: fixed; left: 0; right: 0; bottom: 0; display: none; z-index: 30; background: #0c0e16;
+    border-top: 1px solid var(--line); padding: 10px; }
+  #osk.show { display: block; }
+  #osk .r { display: flex; gap: 6px; justify-content: center; margin-bottom: 6px; }
+  #osk button { flex: 1; max-width: 64px; min-height: 50px; padding: 0; font-size: 18px; }
+  #osk button.w { max-width: 140px; flex: 2; }
+</style>
+</head>
+<body>
+<iframe id="game" allow="cross-origin-isolated; autoplay; fullscreen; gamepad; accelerometer; gyroscope"
+        referrerpolicy="no-referrer"></iframe>
+
+<div id="wait"><div><div class="ring"></div><h1 id="waitTitle">Loading…</h1><p id="waitMsg"></p></div></div>
+
+<div id="ops" role="dialog" aria-label="Operator menu">
+  <div class="bar">
+    <h1>SPARK<b>CADE</b> · Operator</h1>
+    <button class="pri" data-act="close">Close &amp; resume</button>
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div class="body">
+    <section class="sec" data-tab="Game">
+      <div class="card">
+        <h2>Add or switch game</h2>
+        <div class="row">
+          <input class="grow" type="text" id="gameInput" data-osk
+                 placeholder="Paste a play.unity.com/…/games/… link or game ID" autocomplete="off" spellcheck="false">
+          <button class="pri" data-act="setGame">Play this game</button>
+        </div>
+        <div class="msg" id="gameMsg"></div>
+      </div>
+      <div class="card">
+        <h2>Saved games</h2>
+        <div id="games"></div>
+      </div>
+      <div class="card">
+        <h2>Attract / reset</h2>
+        <label class="f">Reload the game after this many idle minutes (0 = never)</label>
+        <div class="row">
+          <input type="number" id="idleReload" min="0" max="240" style="max-width:140px" data-osk>
+          <button data-act="saveIdleReload">Save</button>
+          <button data-act="reload">Reload game now</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" data-tab="Display">
+      <div class="card">
+        <h2>Orientation</h2>
+        <div class="orient" id="orient"></div>
+        <div class="msg">Touch input rotates with the screen.</div>
+      </div>
+      <div class="card">
+        <h2>Cursor</h2>
+        <div class="row">
+          <button id="cursorHide" data-act="cursor" data-v="1">Hide when idle</button>
+          <button id="cursorShow" data-act="cursor" data-v="0">Always show</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" data-tab="Lights">
+      <div class="card">
+        <h2>Controller</h2>
+        <div class="row">
+          <select id="rgbBackend" class="grow"></select>
+          <input class="grow" type="text" id="wledHost" placeholder="WLED IP, e.g. 192.168.1.50" data-osk>
+        </div>
+        <label class="f">Switch to idle lighting after (seconds without input)</label>
+        <input type="number" id="idleAfter" min="5" max="3600" style="max-width:140px" data-osk>
+      </div>
+      <div class="two">
+        <div class="card" data-prof="active"><h2>While playing</h2></div>
+        <div class="card" data-prof="idle"><h2>Idle / attract</h2></div>
+      </div>
+      <div class="row">
+        <button class="pri" data-act="saveRgb">Save lighting</button>
+        <button data-act="testRgb" data-v="0">Preview playing</button>
+        <button data-act="testRgb" data-v="1">Preview idle</button>
+      </div>
+      <div class="msg" id="rgbMsg"></div>
+    </section>
+
+    <section class="sec" data-tab="Sound">
+      <div class="card">
+        <h2>Volume <span id="volVal"></span></h2>
+        <input type="range" id="vol" min="0" max="100">
+      </div>
+    </section>
+
+    <section class="sec" data-tab="Operator">
+      <div class="card">
+        <h2>Operator key</h2>
+        <label class="f">Key code (Linux input name, e.g. KEY_F12, KEY_SCROLLLOCK, BTN_TRIGGER_HAPPY1)</label>
+        <input type="text" id="opKey" data-osk spellcheck="false">
+        <label class="f">Hold time before the menu opens (ms)</label>
+        <input type="number" id="opHold" min="0" max="10000" data-osk>
+        <div class="row" style="margin-top:12px"><button class="pri" data-act="saveOperator">Save</button></div>
+      </div>
+      <div class="card">
+        <h2>Operator PIN</h2>
+        <p style="color:var(--dim);margin:0 0 10px" id="pinState"></p>
+        <div class="row">
+          <input type="text" id="opPin" inputmode="numeric" placeholder="New 4–8 digit PIN" data-osk style="max-width:240px">
+          <button data-act="setPin">Set PIN</button>
+          <button class="danger" data-act="clearPin">Remove PIN</button>
+        </div>
+      </div>
+      <div class="msg" id="opMsg"></div>
+    </section>
+
+    <section class="sec" data-tab="System">
+      <div class="card">
+        <h2>Status</h2>
+        <div class="kv" id="sysInfo"></div>
+      </div>
+      <div class="card">
+        <h2>Power</h2>
+        <div class="row">
+          <button data-act="power" data-v="restart_kiosk">Restart kiosk</button>
+          <button data-act="power" data-v="reboot">Reboot</button>
+          <button class="danger" data-act="power" data-v="shutdown">Shut down</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div id="pin"><div class="box">
+  <h2>Operator PIN</h2>
+  <div class="dots" id="pinDots"></div>
+  <div class="pad" id="pinPad"></div>
+  <div class="msg err" id="pinMsg"></div>
+</div></div>
+
+<div id="osk"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const game = $("#game");
+let token = null, cfg = null, effects = [], backends = [];
+
+/* ------------------------------------------------------------------ game */
+async function loadGame() {
+  const st = await (await fetch("/api/state")).json();
+  if (!st.game.frame_url) return wait("No game selected", "Press the operator key to choose a game.");
+  wait(st.game.title || "Loading…", "Connecting…");
+  for (;;) {
+    let online = false;
+    try { online = (await (await fetch("/api/health")).json()).online; } catch (e) {}
+    if (online) break;
+    wait(st.game.title || "Offline", "Waiting for network…");
+    await new Promise(r => setTimeout(r, 5000));
+  }
+  game.src = "about:blank";
+  requestAnimationFrame(() => { game.src = st.game.frame_url; });
+  game.onload = () => { if (game.src !== "about:blank") { $("#wait").classList.remove("show"); focusGame(); } };
+}
+function wait(title, msg) { $("#waitTitle").textContent = title; $("#waitMsg").textContent = msg; $("#wait").classList.add("show"); }
+function focusGame() { if (!$("#ops").classList.contains("show")) { game.focus(); try { game.contentWindow.focus(); } catch (e) {} } }
+
+// Block anything that could leave the kiosk from the wrapper itself.
+for (const ev of ["contextmenu", "dragstart", "selectstart", "gesturestart"])
+  addEventListener(ev, e => { if (!e.target.closest?.("input")) e.preventDefault(); }, { passive: false });
+addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || /^F\d+$/.test(e.key)) e.preventDefault();
+});
+setInterval(focusGame, 3000); // keep keyboard/gamepad focus in the game
+
+/* ------------------------------------------------------------------ events */
+function connect() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("ops_open", e => { const d = JSON.parse(e.data); token = d.token; d.pin_required ? showPin() : openOps(); });
+  es.addEventListener("ops_close", () => closeOps(true));
+  es.addEventListener("reload", () => loadGame());
+  es.onerror = () => {}; // EventSource reconnects on its own
+}
+
+/* ------------------------------------------------------------------ api */
+async function api(path, body) {
+  const r = await fetch(path, { method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json", "X-Ops-Token": token || "" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 403 && j.error === "locked") { closeOps(true); throw new Error("Session expired — press the operator key again"); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function msg(id, text, kind = "") { const el = $(id); el.textContent = text; el.className = "msg " + kind; }
+
+/* ------------------------------------------------------------------ PIN */
+let pinBuf = "";
+function showPin() {
+  pinBuf = ""; drawPin(); msg("#pinMsg", "", "err"); $("#pin").classList.add("show");
+}
+function drawPin() { $("#pinDots").textContent = "•".repeat(pinBuf.length) || " "; }
+$("#pinPad").innerHTML = [1,2,3,4,5,6,7,8,9,"✕",0,"OK"].map(k => `<button data-k="${k}">${k}</button>`).join("");
+$("#pinPad").addEventListener("click", async e => {
+  const k = e.target.dataset.k; if (k === undefined) return;
+  if (k === "✕") { if (!pinBuf) { $("#pin").classList.remove("show"); api("/api/ops/close", {}).catch(() => {}); } pinBuf = ""; }
+  else if (k === "OK") {
+    const r = await fetch("/api/ops/unlock", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Ops-Token": token || "" }, body: JSON.stringify({ pin: pinBuf }) });
+    pinBuf = "";
+    if (r.ok) { $("#pin").classList.remove("show"); openOps(); } else msg("#pinMsg", "Wrong PIN", "err");
+  } else if (pinBuf.length < 8) pinBuf += k;
+  drawPin();
+});
+
+/* ------------------------------------------------------------------ ops menu */
+const TABS = $$(".sec").map(s => s.dataset.tab);
+$("#tabs").innerHTML = TABS.map(t => `<button class="tab" data-tab="${t}">${t}</button>`).join("");
+$("#tabs").addEventListener("click", e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
+function showTab(t) {
+  $$(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  $$(".sec").forEach(s => s.classList.toggle("on", s.dataset.tab === t));
+}
+
+async function openOps() {
+  $("#ops").classList.add("show"); showTab("Game");
+  try { render(await api("/api/config")); } catch (e) { msg("#gameMsg", e.message, "err"); }
+}
+function closeOps(fromServer) {
+  $("#ops").classList.remove("show"); $("#pin").classList.remove("show"); osk.hide();
+  if (!fromServer) api("/api/ops/close", {}).catch(() => {});
+  token = null; focusGame();
+}
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function render(state) {
+  cfg = state.config; effects = state.rgb_effects; backends = state.rgb_backends;
+  // games
+  $("#games").innerHTML = cfg.games.map(g => `
+    <div class="game ${g.id === cfg.game.id ? "cur" : ""}">
+      <div class="t"><div>${esc(g.title)}</div><small>${esc(g.id)}</small></div>
+      ${g.id === cfg.game.id ? '<span class="pill">PLAYING</span>'
+        : `<button class="pri" data-act="pick" data-v="${esc(g.id)}">Play</button>
+           <button class="danger" data-act="remove" data-v="${esc(g.id)}">Remove</button>`}
+    </div>`).join("") || '<p style="color:var(--dim)">No games yet.</p>';
+  $("#idleReload").value = cfg.game.idle_reload_min;
+  // display
+  const o = cfg.display.orientation;
+  $("#orient").innerHTML = [[0, "Landscape", 44, 28], [90, "Portrait", 28, 44], [180, "Landscape ↻180", 44, 28], [270, "Portrait ↻180", 28, 44]]
+    .map(([d, n, w, h]) => `<button data-act="orient" data-v="${d}" class="${d === o ? "sel" : ""}"><i style="width:${w}px;height:${h}px"></i>${n}</button>`).join("");
+  $("#cursorHide").classList.toggle("sel", cfg.display.hide_cursor);
+  $("#cursorShow").classList.toggle("sel", !cfg.display.hide_cursor);
+  // lights
+  $("#rgbBackend").innerHTML = backends.map(b => `<option value="${b}" ${b === cfg.rgb.backend ? "selected" : ""}>${
+    { none: "No lights", wled: "WLED (LED strip over Wi-Fi/Ethernet)", openrgb: "OpenRGB (PC RGB hardware)" }[b] || b}</option>`).join("");
+  $("#wledHost").value = cfg.rgb.wled_host; $("#idleAfter").value = cfg.rgb.idle_after_s;
+  syncWled();
+  for (const card of $$("[data-prof]")) {
+    const p = cfg.rgb[card.dataset.prof];
+    card.innerHTML = card.firstElementChild.outerHTML + `
+      <label class="f">Effect</label>
+      <select data-k="effect">${effects.map(x => `<option ${x === p.effect ? "selected" : ""}>${x}</option>`).join("")}</select>
+      <label class="f">Colour</label><input type="color" data-k="color" value="${p.color}">
+      <label class="f">Brightness</label><input type="range" data-k="brightness" min="0" max="100" value="${p.brightness}">
+      <label class="f">Speed</label><input type="range" data-k="speed" min="0" max="100" value="${p.speed}">`;
+  }
+  msg("#rgbMsg", state.rgb_error ? "Last lighting error: " + state.rgb_error : "", state.rgb_error ? "err" : "");
+  // sound
+  $("#vol").value = cfg.sound.volume; $("#volVal").textContent = cfg.sound.volume + "%";
+  // operator
+  $("#opKey").value = cfg.operator.key; $("#opHold").value = cfg.operator.hold_ms;
+  $("#pinState").textContent = cfg.operator.pin_set ? "A PIN is set. It is required after pressing the operator key."
+    : "No PIN set: anyone with the operator key can open this menu.";
+  // system
+  $("#sysInfo").innerHTML = `<div>Game</div><div>${esc(cfg.game.title)}</div>
+    <div>IP address</div><div>${esc(state.ips.join(", ") || "not connected")}</div>
+    <div>Screen</div><div>${innerWidth}×${innerHeight} @ ${o}°</div>`;
+}
+function syncWled() { $("#wledHost").style.display = $("#rgbBackend").value === "wled" ? "" : "none"; }
+$("#rgbBackend").addEventListener("change", syncWled);
+
+let volTimer;
+$("#vol").addEventListener("input", e => {
+  $("#volVal").textContent = e.target.value + "%";
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => api("/api/settings", { sound: { volume: +e.target.value } }).catch(() => {}), 150);
+});
+
+function rgbPatch() {
+  const out = { backend: $("#rgbBackend").value, wled_host: $("#wledHost").value.trim(), idle_after_s: +$("#idleAfter").value || 60 };
+  for (const card of $$("[data-prof]")) {
+    const p = {}; for (const el of $$("[data-k]", card)) p[el.dataset.k] = el.type === "range" ? +el.value : el.value;
+    out[card.dataset.prof] = p;
+  }
+  return out;
+}
+
+const actions = {
+  close: () => closeOps(false),
+  async setGame() {
+    msg("#gameMsg", "Loading game info…");
+    try { render(await api("/api/game/set", { game: $("#gameInput").value })); $("#gameInput").value = ""; osk.hide();
+      msg("#gameMsg", "Game set. It will start when you close this menu.", "ok"); }
+    catch (e) { msg("#gameMsg", e.message, "err"); }
+  },
+  async pick(v) { render(await api("/api/game/set", { game: v })); msg("#gameMsg", "Game switched.", "ok"); },
+  async remove(v) { render(await api("/api/game/remove", { id: v })); },
+  async reload() { await api("/api/game/reload", {}); },
+  async saveIdleReload() { render(await api("/api/settings", { game: { idle_reload_min: +$("#idleReload").value || 0 } })); },
+  async orient(v) { render(await api("/api/settings", { display: { orientation: +v } })); },
+  async cursor(v) { render(await api("/api/settings", { display: { hide_cursor: v === "1" } })); },
+  async saveRgb() {
+    try { const s = await api("/api/settings", { rgb: rgbPatch() }); render(s);
+      if (!s.rgb_error) msg("#rgbMsg", "Lighting saved.", "ok"); }
+    catch (e) { msg("#rgbMsg", e.message, "err"); }
+  },
+  async testRgb(v) {
+    try { await api("/api/settings", { rgb: rgbPatch() }); const r = await api("/api/rgb/test", { idle: v === "1" });
+      msg("#rgbMsg", r.ok ? "Previewing " + (v === "1" ? "idle" : "playing") + " lighting." : r.error, r.ok ? "ok" : "err"); }
+    catch (e) { msg("#rgbMsg", e.message, "err"); }
+  },
+  async saveOperator() {
+    try { render(await api("/api/settings", { operator: { key: $("#opKey").value.trim().toUpperCase(), hold_ms: +$("#opHold").value } }));
+      msg("#opMsg", "Operator key saved.", "ok"); } catch (e) { msg("#opMsg", e.message, "err"); }
+  },
+  async setPin() {
+    try { render(await api("/api/settings", { operator: { pin: $("#opPin").value.trim() } })); $("#opPin").value = "";
+      msg("#opMsg", "PIN set.", "ok"); } catch (e) { msg("#opMsg", e.message, "err"); }
+  },
+  async clearPin() { render(await api("/api/settings", { operator: { pin: "" } })); msg("#opMsg", "PIN removed.", "ok"); },
+  async power(v) {
+    const label = { restart_kiosk: "Restart the kiosk", reboot: "Reboot the machine", shutdown: "Shut down the machine" }[v];
+    if (!confirmTwice(v, label)) return;
+    await api("/api/system/power", { action: v });
+  },
+};
+// Power buttons need two taps (no native confirm() dialog in kiosk mode).
+let armed = null;
+function confirmTwice(v, label) {
+  const btn = $(`[data-act=power][data-v=${v}]`);
+  if (armed === v) { armed = null; btn.textContent = label + "…"; return true; }
+  armed = v; const old = btn.textContent; btn.textContent = "Tap again to confirm";
+  setTimeout(() => { if (armed === v) { armed = null; btn.textContent = old; } }, 4000);
+  return false;
+}
+$("#ops").addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  try { await actions[b.dataset.act](b.dataset.v); } catch (err) { console.warn(err); }
+});
+
+/* ------------------------------------------------------------------ on-screen keyboard */
+const osk = (() => {
+  const el = $("#osk"); let target = null, shift = false;
+  const rows = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm./:", ["⇧", "_", "space", "⌫", "Done"]];
+  function draw() {
+    el.innerHTML = rows.map(r => `<div class="r">${[...(Array.isArray(r) ? r : r.split(""))].map(k =>
+      `<button class="${k.length > 1 ? "w" : ""}" data-k="${k}">${k === "space" ? "␣" : shift && k.length === 1 ? k.toUpperCase() : k}</button>`).join("")}</div>`).join("");
+  }
+  el.addEventListener("pointerdown", e => e.preventDefault()); // keep input focus
+  el.addEventListener("click", e => {
+    const k = e.target.dataset.k; if (!k || !target) return;
+    if (k === "Done") return hide();
+    if (k === "⇧") { shift = !shift; return draw(); }
+    const v = target.value, s = target.selectionStart ?? v.length, t = target.selectionEnd ?? v.length;
+    let ins = k === "space" ? " " : k === "⌫" ? "" : shift ? k.toUpperCase() : k;
+    if (k === "⌫") { const a = s === t ? Math.max(0, s - 1) : s; target.value = v.slice(0, a) + v.slice(t); target.setSelectionRange?.(a, a); }
+    else { target.value = v.slice(0, s) + ins + v.slice(t); const p = s + ins.length; target.setSelectionRange?.(p, p); }
+    target.dispatchEvent(new Event("input"));
+  });
+  function show(t) { target = t; draw(); el.classList.add("show"); }
+  function hide() { el.classList.remove("show"); target?.blur(); target = null; }
+  document.addEventListener("focusin", e => { if (e.target.matches?.("[data-osk]")) show(e.target); });
+  return { hide };
+})();
+
+connect();
+loadGame();
+</script>
+</body>
+</html>

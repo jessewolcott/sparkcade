@@ -1,0 +1,2 @@
+# The ops menu "Restart kiosk" button.
+kiosk ALL=(root) NOPASSWD: /usr/bin/systemctl restart sparkcade.service

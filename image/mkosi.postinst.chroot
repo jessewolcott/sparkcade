@@ -1,0 +1,8 @@
+#!/bin/bash
+# Runs inside the image after packages are installed.
+set -euo pipefail
+/opt/sparkcade-installer/install.sh --chroot
+rm -rf /opt/sparkcade-installer
+# No interactive root login on the appliance.
+passwd -l root
+systemctl enable NetworkManager.service systemd-repart.service || true
