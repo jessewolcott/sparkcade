@@ -147,6 +147,34 @@ as you like (up to 16 outputs).
   Two devices with the same name are listed as `Name` and `Name #2`.
 - Old configs with a single controller are converted to a one-output layout on first start.
 
+### Game events
+A game can drive the lights directly by posting small messages to the kiosk page. LỘN XỘN does this when
+**CABINET LIGHTS** is turned on in its own operator menu (F10).
+
+```js
+window.top.postMessage({ source: "sparkcade", v: 1, event: "hit", value: 0, color: "#ff2bd6" }, "*");
+```
+
+| Event | Meaning | Default reaction |
+|---|---|---|
+| `start` | a round or song begins | none (its `color` becomes the show colour) |
+| `score` | points earned (`value` = points) | pulse, bigger for more points, capped so 20/s doesn't strobe |
+| `hit` | damage or a miss | red flash |
+| `power` | power-up or big combo | rainbow sweep along the track |
+| `level` | level or song cleared | chase in the show colour |
+| `over` | game over, back to attract | slow fade to dim cyan |
+| `color` | mood change | sets the show colour |
+
+- The ops menu's **Game events** card turns this on or off, sets whether the game's colours replace the profile
+  colour (they fade over half a second), and picks the reaction and colour for each event. Each row has a **Test** button,
+  and the card shows the last event received, which is handy for checking a game's integration.
+- Reactions are drawn on top of whatever effect is running, across the whole track. Outputs with their own effect are left alone.
+- **Security:** messages arrive from a `data:` page inside the game, so their origin is `"null"`. The kiosk page
+  accepts a message only if it comes from a window inside the game frame, then forwards it to the daemon. The daemon
+  checks every field and allows 40 events a second. Game events also count as player activity, so the lights switch to the
+  *playing* profile when a song starts.
+- No extra bridge is needed: the daemon that already drives WLED and OpenRGB runs the effects.
+
 ### Controllers
 - **WLED:** SparkCade streams every effect over WLED's realtime UDP protocol (DNRGB, port 21324): 30 fps for animated
   effects, twice a second for static ones. It asks `/json/info` for the LED count. WLED goes back to its own effect two
@@ -245,6 +273,9 @@ To feed the music effect from something other than `parec`, set `SPARKCADE_AUDIO
 - **Tested with fakes** (`tests/`): the OpenRGB SDK client, checked against OpenRGB's own serialization code
   (protocols 0–3, hotplug); beat detection on synthesized music; the light engine end to end at about 30 fps;
   layouts (one continuous track across outputs, reverse, per-output effects, mixed WLED and OpenRGB, config migration).
+- **Game events tested with a stand-in game:** a fake game page, nested like LỘN XỘN's bridge, sent `start`, `hit` and `color`
+  through the kiosk page to a fake OpenRGB device. A message from outside the game frame was ignored. Not yet tested with the
+  real LỘN XỘN build.
 - **Not yet tested on real hardware:**
   - `install.sh` and the Sway/Chromium session;
   - rotation;

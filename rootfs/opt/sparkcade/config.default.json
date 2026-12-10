@@ -21,6 +21,18 @@
   },
   "rgb": {
     "outputs": [],
+    "game_events": {
+      "enabled": true,
+      "follow_color": true,
+      "reactions": {
+        "start": {"fx": "none", "color": ""},
+        "score": {"fx": "pulse", "color": ""},
+        "hit": {"fx": "flash", "color": "#ff2a3a"},
+        "power": {"fx": "sweep", "color": ""},
+        "level": {"fx": "chase", "color": ""},
+        "over": {"fx": "fade", "color": "#003a40"}
+      }
+    },
     "idle_after_s": 60,
     "active": { "effect": "music", "color": "#00e5ff", "brightness": 85, "speed": 50 },
     "idle":   { "effect": "rainbow", "color": "#ff00aa", "brightness": 60, "speed": 40 }

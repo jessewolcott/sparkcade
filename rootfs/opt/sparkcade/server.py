@@ -475,6 +475,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dev/operator-key" and DEV:
             self.app.ops.toggle()
             return self._send(200, {"ok": True})
+        if path == "/api/lights/event":
+            # Lighting messages from the game, relayed by the wrapper page. No ops token needed:
+            # the Origin check above keeps other sites out, and the rate limit keeps it cheap.
+            if not self.app.event_allowed():
+                return self._send(429, {"error": "slow down"})
+            try:
+                m = rgb.validate_event(body)
+            except (ValueError, TypeError) as e:
+                return self._send(400, {"error": str(e)})
+            self.app.lights.engine.game_event(m)
+            if m["event"] in ("start", "score", "hit", "power", "level"):
+                self.app.activity.touch()  # someone is playing
+            return self._send(200, {"ok": True})
         if path == "/api/ops/unlock":
             ok = self.app.ops.unlock(self.headers.get("X-Ops-Token", ""), body.get("pin", ""))
             return self._send(200 if ok else 403, {"ok": ok})
@@ -498,6 +511,18 @@ class App:
         self.ops = Ops(self.cfg, self.bus)
         self.lights = Lights()
         self.activity = Activity(self.cfg, self.bus, self.lights)
+        self._ev_lock, self._ev_tokens, self._ev_at = threading.Lock(), 40.0, time.time()
+
+    def event_allowed(self):
+        """Token bucket: 40 game light events per second, bursts of 40."""
+        with self._ev_lock:
+            now = time.time()
+            self._ev_tokens = min(40.0, self._ev_tokens + (now - self._ev_at) * 40)
+            self._ev_at = now
+            if self._ev_tokens < 1:
+                return False
+            self._ev_tokens -= 1
+            return True
 
     def public_state(self):
         c = self.cfg.get()

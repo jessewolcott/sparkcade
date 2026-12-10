@@ -82,6 +82,11 @@
   .out .row select { width: auto; min-width: 150px; }
   .out .row button { padding: 10px 14px; min-height: 48px; }
   button:disabled { opacity: .35; }
+  .ge { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .ge > div:first-child { flex: 1 1 150px; } .ge b { display: block; } .ge small { color: var(--dim); }
+  .ge select { width: auto; min-width: 150px; }
+  .ge label { display: flex; gap: 6px; align-items: center; color: var(--dim); white-space: nowrap; }
+  .ge button { padding: 10px 14px; min-height: 48px; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .orient { grid-template-columns: repeat(2, 1fr); } }
 
@@ -175,6 +180,16 @@
           <div class="meter grow"><i id="levelBar"></i></div>
         </div>
         <div class="msg" id="soundMsg">Choose the <b>music</b> effect to light up to the game's sound and beat. In music mode, the speed slider sets beat sensitivity.</div>
+      </div>
+      <div class="card">
+        <h2>Game events</h2>
+        <p class="hint">Games that send SparkCade lighting messages can flash the lights on hits, wins and big moments, and set the show colour. Games that don't send them are unaffected.</p>
+        <div class="row">
+          <button id="geOn" data-act="geToggle" data-v="enabled">React to game events</button>
+          <button id="geColor" data-act="geToggle" data-v="follow_color">Use the game's colours</button>
+        </div>
+        <div id="geRows"></div>
+        <div class="msg" id="geLast">No game events yet.</div>
       </div>
       <div class="card">
         <h2>Show</h2>
@@ -282,6 +297,28 @@ addEventListener("keydown", e => {
 });
 setInterval(focusGame, 3000); // keep keyboard/gamepad focus in the game
 
+/* ------------------------------------------------------------------ game light events */
+// The game posts {source: "sparkcade", v: 1, event, value?, color?} to window.top. It comes from a
+// data: page inside the game, so e.origin is "null": instead we accept only windows that live
+// inside our game iframe, then hand the message to the daemon, which runs the light effects.
+function fromGame(w) {
+  for (let i = 0; w && i < 8; i++) {
+    if (w === game.contentWindow) return true;
+    if (w === w.parent) return false;
+    w = w.parent;
+  }
+  return false;
+}
+let evBudget = 40;
+setInterval(() => { evBudget = 40; }, 1000);
+addEventListener("message", e => {
+  const m = e.data;
+  if (!m || typeof m !== "object" || m.source !== "sparkcade" || m.v !== 1 || !fromGame(e.source)) return;
+  if (evBudget-- <= 0) return;
+  fetch("/api/lights/event", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+    body: JSON.stringify({ event: m.event, value: m.value ?? null, color: m.color ?? null }) }).catch(() => {});
+});
+
 /* ------------------------------------------------------------------ events */
 function connect() {
   const es = new EventSource("/api/events");
@@ -328,6 +365,29 @@ $("#tabs").innerHTML = TABS.map(t => `<button class="tab" data-tab="${t}">${t}</
 $("#tabs").addEventListener("click", e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
 const EFFECT_LABELS = { music: "music (sound-reactive)", static: "static colour", breathe: "breathe",
   colorloop: "colour loop", rainbow: "rainbow wave", blink: "blink", off: "off" };
+const GE_LABELS = { start: ["Start", "a round or song begins"], score: ["Score", "points earned"], hit: ["Hit / miss", "damage or a miss"],
+  power: ["Power", "power-up or big combo"], level: ["Win", "level or song cleared"], over: ["Game over", "back to attract"] };
+const FX_LABELS = { none: "Nothing", flash: "Flash", pulse: "Pulse", sweep: "Rainbow sweep", chase: "Chase", fade: "Slow fade" };
+const GE_TEST = { start: { color: "#ff2bd6" }, score: { value: 1250 }, hit: {}, power: { value: 100 }, level: { value: 1009670 }, over: {} };
+let ge = null;
+function drawGe() {
+  $("#geOn").classList.toggle("sel", ge.enabled); $("#geColor").classList.toggle("sel", ge.follow_color);
+  $("#geRows").innerHTML = Object.keys(GE_LABELS).map(ev => {
+    const r = ge.reactions[ev] || { fx: "none", color: "" };
+    return `<div class="ge" data-ev="${ev}"><div><b>${GE_LABELS[ev][0]}</b><small>${GE_LABELS[ev][1]}</small></div>
+      <select data-g="fx">${Object.keys(FX_LABELS).map(f => `<option value="${f}" ${f === r.fx ? "selected" : ""}>${FX_LABELS[f]}</option>`).join("")}</select>
+      <label><input type="checkbox" data-g="own" ${r.color ? "checked" : ""}> own colour</label>
+      <input type="color" data-g="color" value="${r.color || "#ffffff"}" style="${r.color ? "" : "display:none"}">
+      <button data-act="geTest" data-v="${ev}">▶ Test</button></div>`;
+  }).join("");
+}
+$("#geRows").addEventListener("change", e => {
+  const row = e.target.closest(".ge"), ev = row.dataset.ev, r = ge.reactions[ev] = ge.reactions[ev] || { fx: "none", color: "" };
+  if (e.target.dataset.g === "fx") r.fx = e.target.value;
+  if (e.target.dataset.g === "own") r.color = e.target.checked ? $("[data-g=color]", row).value : "";
+  if (e.target.dataset.g === "color") r.color = e.target.value;
+  drawGe();
+});
 const ROLE_LABELS = { marquee: "Marquee", left: "Left side", right: "Right side", top: "Top", panel: "Control panel",
   underglow: "Underglow", speakers: "Speakers", other: "Other" };
 let liveTimer = null, lastBeats = 0, liveOutputs = [], liveKey = "", layout = [], roles = [], layoutDirty = false;
@@ -348,6 +408,9 @@ function pollLive(on) {
         const c = a.preview[seg.dataset.id] || [];
         seg.style.background = c.length > 1 ? `linear-gradient(90deg, ${c.join(",")})` : (c[0] || "#0b0d14");
       }
+      const g = a.game.last;
+      $("#geLast").textContent = g ? `Last game event: ${g.event}${g.value != null ? " " + g.value : ""}${g.color ? " " + g.color : ""}, ${
+        g.ago < 1 ? "just now" : Math.round(g.ago) + " s ago"} (${a.game.count} received)` : "No game events yet.";
       const key = JSON.stringify(a.outputs);
       if (key !== liveKey) { liveKey = key; liveOutputs = a.outputs; drawLayout(); }
     } catch (e) { pollLive(false); }
@@ -393,6 +456,7 @@ function render(state) {
   liveOutputs = state.rgb_outputs || []; $("#addPanel").innerHTML = "";
   drawLayout();
   $("#idleAfter").value = cfg.rgb.idle_after_s;
+  ge = JSON.parse(JSON.stringify(cfg.rgb.game_events)); drawGe();
   for (const card of $$("[data-prof]")) {
     const p = cfg.rgb[card.dataset.prof];
     card.innerHTML = card.firstElementChild.outerHTML + `
@@ -482,7 +546,7 @@ $("#vol").addEventListener("input", e => {
 });
 
 function rgbPatch() {
-  const out = { outputs: layout, idle_after_s: +$("#idleAfter").value || 60 };
+  const out = { outputs: layout, game_events: ge, idle_after_s: +$("#idleAfter").value || 60 };
   for (const card of $$("[data-prof]")) {
     const p = {}; for (const el of $$("[data-k]", card)) p[el.dataset.k] = el.type === "range" ? +el.value : el.value;
     out[card.dataset.prof] = p;
@@ -504,6 +568,13 @@ const actions = {
   async saveIdleReload() { render(await api("/api/settings", { game: { idle_reload_min: +$("#idleReload").value || 0 } })); },
   async orient(v) { render(await api("/api/settings", { display: { orientation: +v } })); },
   async cursor(v) { render(await api("/api/settings", { display: { hide_cursor: v === "1" } })); },
+  geToggle(v) { ge[v] = !ge[v]; drawGe(); },
+  async geTest(v) {
+    try { await api("/api/settings", { rgb: rgbPatch() });
+      await api("/api/lights/event", { event: v, ...GE_TEST[v] });
+      msg("#rgbMsg", "Lighting saved. Sent a test " + GE_LABELS[v][0].toLowerCase() + " event.", "ok"); }
+    catch (e) { msg("#rgbMsg", e.message, "err"); }
+  },
   addWled() {
     $("#addPanel").innerHTML = `<div class="row" style="margin-top:10px">
       <input type="text" id="newWled" class="grow" placeholder="WLED address, e.g. 192.168.1.50" data-osk spellcheck="false">

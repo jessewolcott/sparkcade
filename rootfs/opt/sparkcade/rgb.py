@@ -33,6 +33,11 @@ EFFECTS = ["music", "static", "breathe", "colorloop", "rainbow", "blink", "off"]
 ANIMATED = {"music", "breathe", "colorloop", "rainbow", "blink"}
 ROLES = ["marquee", "left", "right", "top", "panel", "underglow", "speakers", "other"]
 OUTPUT_TYPES = ["wled", "openrgb"]
+# Game events: a game can post {source: "sparkcade", v: 1, event, value?, color?} to the wrapper page.
+GAME_EVENTS = ["start", "score", "hit", "power", "level", "over"]
+REACTIONS = ["none", "flash", "pulse", "sweep", "chase", "fade"]
+REACTION_S = {"flash": 0.4, "pulse": 0.45, "sweep": 1.1, "chase": 3.0, "fade": 4.0}
+GAME_COLOR_FADE_S = 0.5
 MAX_OUTPUTS = 16
 
 WLED_UDP_PORT = 21324
@@ -91,8 +96,44 @@ def _output(o):
     return out
 
 
+def _game_events(g):
+    out = {}
+    for k in ("enabled", "follow_color"):
+        if k in g:
+            out[k] = bool(g[k])
+    if "reactions" in g:
+        out["reactions"] = {}
+        for ev, r in g["reactions"].items():
+            if ev not in GAME_EVENTS:
+                raise ValueError("unknown game event")
+            if r.get("fx") not in REACTIONS:
+                raise ValueError("unknown light reaction")
+            color = str(r.get("color") or "")
+            if color and not HEX_RE.fullmatch(color):
+                raise ValueError("color must be #RRGGBB")
+            out["reactions"][ev] = {"fx": r["fx"], "color": "#" + color.lstrip("#").lower() if color else ""}
+    return out
+
+
+def validate_event(m):
+    """Check a message from the game. Returns {event, value, color} or raises ValueError."""
+    ev = m.get("event")
+    if ev not in GAME_EVENTS and ev != "color":
+        raise ValueError("unknown game event")
+    out = {"event": ev, "value": None, "color": None}
+    if m.get("value") is not None:
+        out["value"] = max(0, min(10**9, int(m["value"])))
+    if m.get("color"):
+        if not HEX_RE.fullmatch(str(m["color"])):
+            raise ValueError("color must be #RRGGBB")
+        out["color"] = "#" + m["color"].lstrip("#").lower()
+    return out
+
+
 def validate(patch):
     out = {}
+    if "game_events" in patch:
+        out["game_events"] = _game_events(patch["game_events"])
     if "outputs" in patch:
         outputs = [_output(o) for o in patch["outputs"]]
         if len(outputs) > MAX_OUTPUTS:
@@ -206,6 +247,45 @@ def _sample_hex(colors, k=PREVIEW_SAMPLES):
             for i in range(min(k, len(colors)))]
 
 
+def _mix(a, b, k):
+    k = max(0.0, min(1.0, k))
+    return tuple(int(a[i] + (b[i] - a[i]) * k + 0.5) for i in range(3))
+
+
+def overlay(frame, fx, now):
+    """Draw game-event reactions on top of a track frame. fx: {kind: {t, color, value}}."""
+    n = len(frame)
+    if not n:
+        return frame
+    out = list(frame)
+    for kind, f in fx.items():
+        dt, col, value = now - f["t"], f["color"], f.get("value") or 0
+        if dt < 0 or dt > REACTION_S[kind]:
+            continue
+        if kind == "flash":       # quick full-track flash
+            k = 1.0 if dt < 0.06 else math.exp(-(dt - 0.06) / 0.08)
+            out = [_mix(px, col, k) for px in out]
+        elif kind == "pulse":     # brightness bump, bigger for more points, capped so 20/s doesn't strobe
+            k = min(0.55, 0.2 + math.log10(value + 1) * 0.1) * math.exp(-dt / 0.12)
+            out = [_mix(px, col, k) for px in out]
+        elif kind == "sweep":     # rainbow band running along the track
+            w, strength = 0.3, min(1.0, 0.7 + value / 1000)
+            head = dt / 1.0 * (1 + w)
+            for i in range(n):
+                d = head - i / n
+                if 0 <= d <= w:
+                    out[i] = _mix(out[i], _hsv(i / n + dt), strength * (1 - d / w))
+        elif kind == "chase":     # marching dots in the colour, for a win
+            env = 1.0 if dt < 2.5 else (3.0 - dt) / 0.5
+            step = int(dt * 24)
+            for i in range(n):
+                out[i] = _mix(out[i], col, 0.95 * env) if (i - step) % 6 < 2 else _scale(out[i], 1 - 0.6 * env)
+        elif kind == "fade":      # slow fade to a dim colour and back
+            k = 0.85 * (dt / 1.5 if dt < 1.5 else 1.0 if dt < 3.0 else (4.0 - dt))
+            out = [_mix(px, col, k) for px in out]
+    return out
+
+
 # ---------------------------------------------------------------- outputs
 class _Sink:
     """One physical destination for a slice of the track."""
@@ -255,6 +335,8 @@ class LightEngine(threading.Thread):
         self._orgb_retry_at = 0.0
         self._orgb_error = None
         self._applied = None
+        self._fx = {}              # active game-event reactions
+        self._game = {"color": None, "prev": None, "at": 0.0, "last": None, "count": 0}
 
     # -------------------------------------------------- public
     def set(self, rgb_cfg, profile):
@@ -274,17 +356,52 @@ class LightEngine(threading.Thread):
             time.sleep(0.05)
         return self.error
 
+    def game_event(self, m):
+        """React to a validated game message (see validate_event)."""
+        now = time.time()
+        with self.lock:
+            g, ge = self._game, self.rgb_cfg.get("game_events", {})
+            g["last"], g["count"] = dict(m, at=now), g["count"] + 1
+            if not ge.get("enabled", True):
+                return
+            if m["color"] and ge.get("follow_color", True) and m["color"] != g["color"]:
+                g["prev"], g["color"], g["at"] = (self._game_color(now) or self.profile.get("color") or m["color"]), m["color"], now
+            r = ge.get("reactions", {}).get(m["event"])
+            if r and r["fx"] != "none":
+                self._fx[r["fx"]] = {"t": now, "color": r["color"] or None, "value": m["value"]}
+        self.wake.set()
+
+    def _game_color(self, now):
+        g = self._game
+        if not g["color"]:
+            return None
+        k = min(1.0, (now - g["at"]) / GAME_COLOR_FADE_S)
+        return "#%02x%02x%02x" % _mix(hex_rgb(g["prev"]), hex_rgb(g["color"]), k)
+
     def live(self):
         snap = self.audio.snapshot()
         return {"level": round(snap["level"], 3), "beats": snap["beats"], "running": snap["running"],
                 "audio_error": snap["error"], "status": self.status, "error": self.error,
-                "outputs": self.outputs_status, "preview": self.preview}
+                "outputs": self.outputs_status, "preview": self.preview,
+                "game": {"count": self._game["count"], "color": self._game["color"],
+                         "last": dict(self._game["last"], ago=round(time.time() - self._game["last"]["at"], 1))
+                         if self._game["last"] else None}}
 
     # -------------------------------------------------- loop
     def run(self):
         while True:
+            now = time.time()
             with self.lock:
                 cfg, prof, version = self.rgb_cfg, self.profile, self.version
+                ge = cfg.get("game_events", {})
+                if not ge.get("enabled", True):
+                    self._fx.clear()
+                game_color = self._game_color(now) if ge.get("enabled", True) and ge.get("follow_color", True) else None
+                if game_color and prof.get("color"):
+                    prof = dict(prof, color=game_color)
+                self._fx = {k: f for k, f in self._fx.items() if now - f["t"] <= REACTION_S[k]}
+                fx = dict(self._fx)
+                fading = game_color is not None and now - self._game["at"] < GAME_COLOR_FADE_S
             outputs = [o for o in cfg.get("outputs", []) if o.get("enabled", True)]
             effects = {self._profile_for(o, prof).get("effect") for o in outputs}
 
@@ -297,19 +414,19 @@ class LightEngine(threading.Thread):
                 self.audio.stop()
 
             try:
-                self._draw(outputs, prof)
+                self._draw(outputs, prof, fx)
             except Exception as e:  # never let lighting take the kiosk down
                 self.error, self.status = str(e) or e.__class__.__name__, "Lighting error"
             self._applied = version
 
-            self.wake.wait(1 / FPS if effects & ANIMATED else IDLE_FRAME_S)
+            self.wake.wait(1 / FPS if effects & ANIMATED or fx or fading else IDLE_FRAME_S)
             self.wake.clear()
 
     @staticmethod
     def _profile_for(output, prof):
         return {**prof, **output["override"]} if output.get("override") else prof
 
-    def _draw(self, outputs, prof):
+    def _draw(self, outputs, prof, fx=None):
         now = time.time()
         snap = self.audio.snapshot()
         snap = dict(snap, last_beat=snap["last_beat"] - time.monotonic() + now)
@@ -317,6 +434,10 @@ class LightEngine(threading.Thread):
 
         show = [s for s in sinks if s.n and not s.output.get("override")]
         frame = render(prof, sum(s.n for s in show), now, snap)
+        if fx:
+            base = hex_rgb(prof.get("color", "#ffffff"))
+            fx = {k: dict(f, color=hex_rgb(f["color"]) if f["color"] else base) for k, f in fx.items()}
+            frame = overlay(frame, fx, now)
         pos, frames = 0, {}
         for s in show:
             frames[s] = frame[pos:pos + s.n]

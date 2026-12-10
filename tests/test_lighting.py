@@ -380,6 +380,96 @@ class LayoutConfigTest(unittest.TestCase):
                 rgb.validate({"outputs": outputs})
 
 
+class GameEventTest(unittest.TestCase):
+    GE = {"enabled": True, "follow_color": True, "reactions": {
+        "hit": {"fx": "flash", "color": "#ff2a3a"}, "score": {"fx": "pulse", "color": ""},
+        "power": {"fx": "sweep", "color": ""}, "level": {"fx": "chase", "color": ""},
+        "over": {"fx": "fade", "color": "#003a40"}, "start": {"fx": "none", "color": ""}}}
+    STATIC = {"effect": "static", "color": "#0000ff", "brightness": 100, "speed": 50}
+
+    def engine(self, ge=None):
+        eng = rgb.LightEngine()
+        eng.set({"outputs": [out("a", "wled", "h")], "game_events": ge or self.GE}, self.STATIC)
+        got = []
+        eng._resolve = lambda outs: [rgb._Sink(o, "a", 20, got.append) for o in outs]
+        return eng, got
+
+    def frame(self, eng, got, at):
+        """Run one engine frame at a fixed time (monkeypatching time for the overlay maths)."""
+        real = rgb.time.time
+        rgb.time.time = lambda: at
+        try:
+            with eng.lock:
+                cfg, prof = eng.rgb_cfg, eng.profile
+                gc = eng._game_color(at) if cfg["game_events"]["enabled"] and cfg["game_events"]["follow_color"] else None
+                prof = dict(prof, color=gc) if gc else prof
+                fx = {k: f for k, f in eng._fx.items() if at - f["t"] <= rgb.REACTION_S[k]}
+            eng._draw(cfg["outputs"], prof, fx)
+        finally:
+            rgb.time.time = real
+        return got[-1]
+
+    def send(self, eng, at, **m):
+        real = rgb.time.time
+        rgb.time.time = lambda: at
+        try:
+            eng.game_event(rgb.validate_event(m))
+        finally:
+            rgb.time.time = real
+
+    def test_validate_event(self):
+        self.assertEqual(rgb.validate_event({"event": "score", "value": 1250}),
+                         {"event": "score", "value": 1250, "color": None})
+        self.assertEqual(rgb.validate_event({"event": "color", "color": "#00E5FF"})["color"], "#00e5ff")
+        for bad in ({"event": "explode"}, {"event": "hit", "color": "red"}, {"event": "score", "value": "lots"}, {}):
+            with self.assertRaises((ValueError, TypeError)):
+                rgb.validate_event(bad)
+
+    def test_hit_flashes_red_then_returns(self):
+        eng, got = self.engine()
+        self.send(eng, 1000.0, event="hit")
+        self.assertEqual(set(self.frame(eng, got, 1000.03)), {(255, 42, 58)})
+        self.assertEqual(set(self.frame(eng, got, 1000.5)), {(0, 0, 255)})
+
+    def test_game_colour_fades_in_and_sticks(self):
+        eng, got = self.engine()
+        self.send(eng, 1000.0, event="start", color="#ff2bd6")
+        mid = self.frame(eng, got, 1000.25)[0]
+        self.assertTrue(0 < mid[0] < 255 and 0 < mid[2] < 255)          # halfway between blue and pink
+        self.assertEqual(self.frame(eng, got, 1001.0)[0], (255, 43, 214))
+        self.assertEqual(self.frame(eng, got, 1100.0)[0], (255, 43, 214))  # holds until the next colour
+
+    def test_score_pulse_is_capped(self):
+        eng, got = self.engine()
+        self.send(eng, 1000.0, event="score", value=10**9)
+        px = self.frame(eng, got, 1000.0)[0]
+        self.assertLess(px[0], 0.6 * 255)   # a pulse brightens, never a full white strobe
+        self.assertEqual(px[2], 255)
+
+    def test_sweep_and_chase_move(self):
+        eng, got = self.engine()
+        self.send(eng, 1000.0, event="power", value=100)
+        a, b = self.frame(eng, got, 1000.2), self.frame(eng, got, 1000.6)
+        self.assertNotEqual(a, b)
+        self.send(eng, 1000.0, event="level")
+        c = self.frame(eng, got, 1001.0)
+        self.assertGreater(len(set(c)), 1)                                # dots, not a solid colour
+
+    def test_disabled_ignores_but_records(self):
+        eng, got = self.engine(dict(self.GE, enabled=False))
+        self.send(eng, 1000.0, event="hit", color="#ff0000")
+        self.assertEqual(set(self.frame(eng, got, 1000.03)), {(0, 0, 255)})
+        self.assertEqual(eng.live()["game"]["count"], 1)
+
+    def test_validate_reactions(self):
+        ok = rgb.validate({"game_events": self.GE})["game_events"]
+        self.assertEqual(ok["reactions"]["hit"], {"fx": "flash", "color": "#ff2a3a"})
+        for bad in ({"reactions": {"jump": {"fx": "flash"}}}, {"reactions": {"hit": {"fx": "explode"}}},
+                    {"reactions": {"hit": {"fx": "flash", "color": "red"}}}):
+            with self.assertRaises(ValueError):
+                rgb.validate({"game_events": bad})
+
+
 class EngineTest(unittest.TestCase):
     def setUp(self):
         self.audio_script = os.path.join(os.path.dirname(__file__), "_fake_parec.py")
