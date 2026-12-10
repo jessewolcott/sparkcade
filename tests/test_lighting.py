@@ -399,11 +399,7 @@ class GameEventTest(unittest.TestCase):
         real = rgb.time.time
         rgb.time.time = lambda: at
         try:
-            with eng.lock:
-                cfg, prof = eng.rgb_cfg, eng.profile
-                gc = eng._game_color(at) if cfg["game_events"]["enabled"] and cfg["game_events"]["follow_color"] else None
-                prof = dict(prof, color=gc) if gc else prof
-                fx = {k: f for k, f in eng._fx.items() if at - f["t"] <= rgb.REACTION_S[k]}
+            cfg, prof, fx, _, _ = eng.frame_inputs(at)
             eng._draw(cfg["outputs"], prof, fx)
         finally:
             rgb.time.time = real

@@ -46,6 +46,7 @@ Hold the operator key and the menu slides over the running game. It's built for 
 - **Operator key.** Hold a physical key or button to open the ops menu. You can add a PIN.
 - **Orientation.** Landscape, portrait, or either one flipped 180°. Touch input rotates with the screen.
 - **RGB lighting.** Separate *playing* and *idle/attract* light profiles. Mix any number of [WLED](https://kno.wled.ge/) LED strips and [OpenRGB](https://openrgb.org/) PC devices in one cabinet layout, and effects flow across all of them as one track.
+- **Game-reactive lights.** Games can send events (score, miss, combo, win) that flash and colour the cabinet. [See it in action](#game-events).
 - **Sound-reactive lights.** The *music* effect listens to the game's own audio and pulses the lights to its loudness and beat. No changes to the game needed.
 - **Game switching.** Paste any `play.unity.com` game link. The kiosk keeps a list of saved games.
 - **Arcade niceties.** Volume control, reload after idle time, a "waiting for network" screen, and reboot/shutdown buttons.
@@ -148,6 +149,11 @@ as you like (up to 16 outputs).
 - Old configs with a single controller are converted to a one-output layout on first start.
 
 ### Game events
+<p align="center">
+  <img src="docs/lights.gif" width="600" alt="Animated cabinet: idle rainbow, then the lights fade to the song's pink, pulse on scores, flash red on misses, sweep a rainbow on a 100 combo, chase when the song is cleared, and fade to cyan at game over">
+  <br><sub>SparkCade's light engine reacting to a scripted LỘN XỘN session (simulated game and audio, real engine output). Render it again with <code>docs/render-lights-gif.py</code>.</sub>
+</p>
+
 A game can drive the lights directly by posting small messages to the kiosk page. LỘN XỘN does this when
 **CABINET LIGHTS** is turned on in its own operator menu (F10).
 
@@ -222,7 +228,7 @@ So the game, or anything else in the browser, can't change settings.
 ```
 install.sh                          Installer for Debian 13 / Raspberry Pi OS
 tests/                              Lighting tests (fake OpenRGB and WLED, synthesized music)
-docs/                               README graphics and screenshots
+docs/                               README graphics, screenshots, render-lights-gif.py (makes lights.gif)
 image/                              mkosi config for a bootable x86-64 UEFI disk image
 rootfs/                             Files copied onto the target system
   opt/sparkcade/server.py           Daemon: wrapper page, ops API, operator key, lights, rotation, volume, power

@@ -388,20 +388,23 @@ class LightEngine(threading.Thread):
                          if self._game["last"] else None}}
 
     # -------------------------------------------------- loop
+    def frame_inputs(self, now):
+        """Settings for the frame at `now`: (cfg, profile with game colour, active reactions, version, fading)."""
+        with self.lock:
+            cfg, prof, version = self.rgb_cfg, self.profile, self.version
+            ge = cfg.get("game_events", {})
+            if not ge.get("enabled", True):
+                self._fx.clear()
+            game_color = self._game_color(now) if ge.get("enabled", True) and ge.get("follow_color", True) else None
+            if game_color and prof.get("color"):
+                prof = dict(prof, color=game_color)
+            self._fx = {k: f for k, f in self._fx.items() if now - f["t"] <= REACTION_S[k]}
+            fading = game_color is not None and now - self._game["at"] < GAME_COLOR_FADE_S
+            return cfg, prof, dict(self._fx), version, fading
+
     def run(self):
         while True:
-            now = time.time()
-            with self.lock:
-                cfg, prof, version = self.rgb_cfg, self.profile, self.version
-                ge = cfg.get("game_events", {})
-                if not ge.get("enabled", True):
-                    self._fx.clear()
-                game_color = self._game_color(now) if ge.get("enabled", True) and ge.get("follow_color", True) else None
-                if game_color and prof.get("color"):
-                    prof = dict(prof, color=game_color)
-                self._fx = {k: f for k, f in self._fx.items() if now - f["t"] <= REACTION_S[k]}
-                fx = dict(self._fx)
-                fading = game_color is not None and now - self._game["at"] < GAME_COLOR_FADE_S
+            cfg, prof, fx, version, fading = self.frame_inputs(time.time())
             outputs = [o for o in cfg.get("outputs", []) if o.get("enabled", True)]
             effects = {self._profile_for(o, prof).get("effect") for o in outputs}
 
