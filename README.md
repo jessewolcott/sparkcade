@@ -30,11 +30,11 @@ Hold the operator key and the menu slides over the running game. It's built for 
 <table>
   <tr>
     <td width="50%"><img src="docs/ops-game.jpg" alt="Ops menu: game tab with saved games"></td>
-    <td width="50%"><img src="docs/ops-lights.jpg" alt="Ops menu: lighting tab with playing and idle profiles"></td>
+    <td width="50%"><img src="docs/ops-lights.jpg" alt="Ops menu: cabinet layout with four light outputs and a live rainbow preview flowing across them"></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Game:</b> paste a Unity Play link, then switch between saved games</sub></td>
-    <td align="center"><sub><b>Lights:</b> separate <i>playing</i> and <i>idle/attract</i> profiles</sub></td>
+    <td align="center"><sub><b>Lights:</b> cabinet layout with a live preview</sub></td>
   </tr>
 </table>
 
@@ -45,7 +45,7 @@ Hold the operator key and the menu slides over the running game. It's built for 
 - **Full screen and locked down.** Only the chosen game is reachable. There's no way out to a desktop, a console or other websites.
 - **Operator key.** Hold a physical key or button to open the ops menu. You can add a PIN.
 - **Orientation.** Landscape, portrait, or either one flipped 180°. Touch input rotates with the screen.
-- **RGB lighting.** Separate *playing* and *idle/attract* light profiles. Works with [WLED](https://kno.wled.ge/) LED strips or [OpenRGB](https://openrgb.org/) PC hardware.
+- **RGB lighting.** Separate *playing* and *idle/attract* light profiles. Mix any number of [WLED](https://kno.wled.ge/) LED strips and [OpenRGB](https://openrgb.org/) PC devices in one cabinet layout, and effects flow across all of them as one track.
 - **Sound-reactive lights.** The *music* effect listens to the game's own audio and pulses the lights to its loudness and beat. No changes to the game needed.
 - **Game switching.** Paste any `play.unity.com` game link. The kiosk keeps a list of saved games.
 - **Arcade niceties.** Volume control, reload after idle time, a "waiting for network" screen, and reboot/shutdown buttons.
@@ -111,7 +111,7 @@ This turns a keyswitch wired between GPIO17 and GND into the operator key.
 |---|---|
 | Game | Add a game by link or ID, switch between saved games, reload, and auto-reload after N idle minutes |
 | Display | Landscape / portrait / flipped, cursor auto-hide |
-| Lights | Controller (none / WLED / OpenRGB) with live status, sound level and beat meter, *playing* and *idle* profiles (effect, colour, brightness, speed or beat sensitivity), idle timeout, preview |
+| Lights | Cabinet layout: add WLED controllers and OpenRGB devices, order them, set position, reverse, on/off and per-output effect, with a live preview of every output. Sound level and beat meter, *playing* and *idle* profiles (effect, colour, brightness, speed or beat sensitivity), idle timeout, preview |
 | Sound | Master volume |
 | Operator | Key name, hold time, PIN |
 | System | IP address, restart kiosk, reboot, shut down (each needs two taps) |
@@ -131,12 +131,30 @@ layer), at 11 kHz mono. It tracks loudness with automatic gain, so quiet and lou
 beats when bass energy (below 150 Hz) jumps well above its one-second average. Audio capture only runs while a
 profile in use has the music effect. It costs about 2% of one CPU core.
 
+### Cabinet layout
+The Lights tab holds a list of **light outputs**. Each one is a WLED controller or an OpenRGB device. You can mix as many
+as you like (up to 16 outputs).
+
+- **One track.** Outputs are joined in list order into one long strip. Every frame is drawn once across the whole track and
+  then split between outputs, so a rainbow runs around the cabinet and the music meter spreads over every device. Beats
+  hit all of them in the same frame.
+- **Per output:** a position label (marquee, left side, right side, top, control panel, underglow, speakers, other),
+  **reverse** for a strip mounted backwards, **on/off**, and an optional **own effect** (for example a steady white
+  marquee while the rest follows the show). An own effect uses that profile's brightness.
+- **Live preview.** A bar at the top shows each output sized by its LED count and coloured with what it is showing right now.
+  Each output also shows its LED count or its error ("WLED not reachable", "device not found in OpenRGB").
+- **"All other OpenRGB devices"** lights every OpenRGB device you haven't added by name, so new hardware just works.
+  Two devices with the same name are listed as `Name` and `Name #2`.
+- Old configs with a single controller are converted to a one-output layout on first start.
+
 ### Controllers
-- **WLED:** built-in effects use WLED's JSON API, so the ESP32 animates them itself. The music effect streams frames at 30 fps
-  over WLED's realtime UDP protocol (DNRGB, port 21324). WLED goes back to its own effect two seconds after streaming stops.
+- **WLED:** SparkCade streams every effect over WLED's realtime UDP protocol (DNRGB, port 21324): 30 fps for animated
+  effects, twice a second for static ones. It asks `/json/info` for the LED count. WLED goes back to its own effect two
+  seconds after streaming stops (for example when the kiosk shuts down). Strips over 489 LEDs are sent in several packets.
 - **OpenRGB:** `sparkcade-openrgb.service` runs OpenRGB headless as an SDK server on `127.0.0.1:6742`, as root so it can reach
-  SMBus, HID and USB-serial devices. SparkCade puts every device in direct mode and streams all effects to it at 30 fps,
-  so effects look the same on every device. Hotplugged devices are picked up automatically.
+  SMBus, HID and USB-serial devices. SparkCade puts each device in direct mode and streams effects to it,
+  so effects look the same on every device. Hotplugged devices are picked up automatically. The ops menu lists devices
+  without taking them over, and SparkCade lets go of OpenRGB entirely when no output uses it.
   - Check the service: `systemctl status sparkcade-openrgb`
   - Its OpenRGB settings live in `/var/lib/sparkcade-openrgb/`. A DIY Arduino/ESP USB-serial strip (Adalight/TPM2) has to be
     added to OpenRGB's settings there by hand for now: set it up in the OpenRGB app on another computer, then copy over `OpenRGB.json`.
@@ -222,14 +240,15 @@ To feed the music effect from something other than `parec`, set `SPARKCADE_AUDIO
   - the ops menu UI;
   - token, PIN and cross-origin lockout;
   - switching games by link, and title lookup;
-  - WLED output, including music-mode UDP streaming;
+  - the cabinet layout editor, end to end with a fake WLED controller and three fake OpenRGB devices;
   - operator-key hold logic.
 - **Tested with fakes** (`tests/`): the OpenRGB SDK client, checked against OpenRGB's own serialization code
-  (protocols 0–3, hotplug); beat detection on synthesized music; the light engine end to end at about 30 fps.
+  (protocols 0–3, hotplug); beat detection on synthesized music; the light engine end to end at about 30 fps;
+  layouts (one continuous track across outputs, reverse, per-output effects, mixed WLED and OpenRGB, config migration).
 - **Not yet tested on real hardware:**
   - `install.sh` and the Sway/Chromium session;
   - rotation;
-  - real OpenRGB hardware and the `sparkcade-openrgb` service;
+  - real WLED and OpenRGB hardware and the `sparkcade-openrgb` service;
   - audio capture with `parec` on PipeWire, and how beat detection feels with real game music;
   - the Raspberry Pi GPIO key;
   - the mkosi image build.

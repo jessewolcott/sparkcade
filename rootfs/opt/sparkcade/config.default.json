@@ -20,8 +20,7 @@
     "pin": ""
   },
   "rgb": {
-    "backend": "none",
-    "wled_host": "",
+    "outputs": [],
     "idle_after_s": 60,
     "active": { "effect": "music", "color": "#00e5ff", "brightness": 85, "speed": 50 },
     "idle":   { "effect": "rainbow", "color": "#ff00aa", "brightness": 60, "speed": 40 }

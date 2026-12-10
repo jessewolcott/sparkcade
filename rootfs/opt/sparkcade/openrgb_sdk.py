@@ -95,13 +95,15 @@ class OpenRGBClient:
         self.proto = 0
         self.devices = []
         self.needs_refresh = False
+        self.take_control = True
 
     # ------------------------------------------------------------ connection
     @property
     def connected(self):
         return self.sock is not None
 
-    def connect(self):
+    def connect(self, take_control=True):
+        self.take_control = take_control
         self.close()
         self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -133,7 +135,8 @@ class OpenRGBClient:
             self._send(REQUEST_CONTROLLER_DATA, struct.pack("<I", self.proto), dev=i)
             name, leds = parse_controller(self._recv(REQUEST_CONTROLLER_DATA), self.proto)
             if leds:
-                self._send(SETCUSTOMMODE, dev=i)
+                if self.take_control:
+                    self._send(SETCUSTOMMODE, dev=i)
                 devices.append(Device(i, name, leds))
         self.devices = devices
         self.needs_refresh = False

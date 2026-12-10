@@ -67,6 +67,21 @@
   .meter i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .08s linear; }
   .beat { width: 14px; height: 14px; border-radius: 50%; background: var(--line); flex: none; transition: background .05s; }
   .beat.on { background: var(--accent2); box-shadow: 0 0 12px var(--accent2); }
+  .hint { color: var(--dim); margin: 0 0 12px; font-size: 14px; }
+  .track { display: flex; gap: 3px; height: 30px; margin-bottom: 4px; }
+  .track .seg { flex: 1 1 0; min-width: 30px; border-radius: 6px; background: #0b0d14; border: 1px solid var(--line);
+    position: relative; overflow: hidden; transition: background .1s linear; }
+  .track .seg span { position: absolute; left: 7px; top: 5px; font-weight: 800; font-size: 12px; color: #fff; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+  .out { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 10px; background: var(--panel2); }
+  .out.err { border-color: var(--danger); } .out.err small { color: var(--danger); }
+  .out.off { opacity: .55; }
+  .out-h { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .out-h .num { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: #0b0d14; border: 1px solid var(--accent); font-weight: 800; }
+  .out-h .t { flex: 1; min-width: 0; } .out-h .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  .out-h small { color: var(--dim); }
+  .out .row select { width: auto; min-width: 150px; }
+  .out .row button { padding: 10px 14px; min-height: 48px; }
+  button:disabled { opacity: .35; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .orient { grid-template-columns: repeat(2, 1fr); } }
 
@@ -142,13 +157,15 @@
 
     <section class="sec" data-tab="Lights">
       <div class="card">
-        <h2>Controller</h2>
-        <div class="row">
-          <select id="rgbBackend" class="grow"></select>
-          <input class="grow" type="text" id="wledHost" placeholder="WLED IP, e.g. 192.168.1.50" data-osk>
+        <h2>Cabinet layout</h2>
+        <p class="hint">Your lights play as one continuous track in this order, so rainbows and the music meter flow from output 1 to the last one. Mix WLED controllers and OpenRGB devices freely.</p>
+        <div class="track" id="track"></div>
+        <div id="outputs"></div>
+        <div class="row" style="margin-top:12px">
+          <button data-act="addWled">+ WLED controller</button>
+          <button data-act="addOpenrgb">+ OpenRGB device</button>
         </div>
-        <label class="f">Switch to idle lighting after (seconds without input)</label>
-        <input type="number" id="idleAfter" min="5" max="3600" style="max-width:140px" data-osk>
+        <div id="addPanel"></div>
         <div class="msg" id="rgbStatus"></div>
       </div>
       <div class="card" id="soundCard">
@@ -158,6 +175,11 @@
           <div class="meter grow"><i id="levelBar"></i></div>
         </div>
         <div class="msg" id="soundMsg">Choose the <b>music</b> effect to light up to the game's sound and beat. In music mode, the speed slider sets beat sensitivity.</div>
+      </div>
+      <div class="card">
+        <h2>Show</h2>
+        <label class="f" style="margin-top:0">Switch to idle/attract lighting after (seconds without input)</label>
+        <input type="number" id="idleAfter" min="5" max="3600" style="max-width:140px" data-osk>
       </div>
       <div class="two">
         <div class="card" data-prof="active"><h2>While playing</h2></div>
@@ -230,7 +252,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const game = $("#game");
-let token = null, cfg = null, effects = [], backends = [];
+let token = null, cfg = null, effects = [];
 
 /* ------------------------------------------------------------------ game */
 async function loadGame() {
@@ -306,25 +328,33 @@ $("#tabs").innerHTML = TABS.map(t => `<button class="tab" data-tab="${t}">${t}</
 $("#tabs").addEventListener("click", e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
 const EFFECT_LABELS = { music: "music (sound-reactive)", static: "static colour", breathe: "breathe",
   colorloop: "colour loop", rainbow: "rainbow wave", blink: "blink", off: "off" };
-let audioTimer = null, lastBeats = 0;
-function pollAudio(on) {
-  clearInterval(audioTimer); audioTimer = null;
+const ROLE_LABELS = { marquee: "Marquee", left: "Left side", right: "Right side", top: "Top", panel: "Control panel",
+  underglow: "Underglow", speakers: "Speakers", other: "Other" };
+let liveTimer = null, lastBeats = 0, liveOutputs = [], liveKey = "", layout = [], roles = [], layoutDirty = false;
+function pollLive(on) {
+  clearInterval(liveTimer); liveTimer = null;
   if (!on) return;
-  audioTimer = setInterval(async () => {
-    if (!token || !$("#ops").classList.contains("show")) return pollAudio(false);
+  liveTimer = setInterval(async () => {
+    if (!token || !$("#ops").classList.contains("show")) return pollLive(false);
     try {
-      const a = await api("/api/audio");
+      const a = await api("/api/lights/live");
       $("#levelBar").style.width = Math.round(a.level * 100) + "%";
       if (a.beats !== lastBeats) { lastBeats = a.beats; const d = $("#beatDot"); d.classList.add("on"); setTimeout(() => d.classList.remove("on"), 90); }
       msg("#rgbStatus", a.status || "", a.error ? "err" : "ok");
-      if (a.error) msg("#rgbMsg", "Lighting error: " + a.error, "err");
-      $("#soundMsg").textContent = !a.running ? "Sound capture is off. It starts when a lighting profile uses the music effect and lights are enabled."
-        : "Listening to the game's audio.";
-    } catch (e) { pollAudio(false); }
+      $("#soundMsg").textContent = a.audio_error ? "Sound capture problem: " + a.audio_error
+        : a.running ? "Listening to the game's audio."
+        : "Sound capture is off. It starts when a light output uses the music effect.";
+      for (const seg of $$("#track .seg")) {
+        const c = a.preview[seg.dataset.id] || [];
+        seg.style.background = c.length > 1 ? `linear-gradient(90deg, ${c.join(",")})` : (c[0] || "#0b0d14");
+      }
+      const key = JSON.stringify(a.outputs);
+      if (key !== liveKey) { liveKey = key; liveOutputs = a.outputs; drawLayout(); }
+    } catch (e) { pollLive(false); }
   }, 120);
 }
 function showTab(t) {
-  pollAudio(t === "Lights");
+  pollLive(t === "Lights");
   $$(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".sec").forEach(s => s.classList.toggle("on", s.dataset.tab === t));
 }
@@ -342,7 +372,7 @@ function closeOps(fromServer) {
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function render(state) {
-  cfg = state.config; effects = state.rgb_effects; backends = state.rgb_backends;
+  cfg = state.config; effects = state.rgb_effects; roles = state.rgb_roles;
   // games
   $("#games").innerHTML = cfg.games.map(g => `
     <div class="game ${g.id === cfg.game.id ? "cur" : ""}">
@@ -359,10 +389,10 @@ function render(state) {
   $("#cursorHide").classList.toggle("sel", cfg.display.hide_cursor);
   $("#cursorShow").classList.toggle("sel", !cfg.display.hide_cursor);
   // lights
-  $("#rgbBackend").innerHTML = backends.map(b => `<option value="${b}" ${b === cfg.rgb.backend ? "selected" : ""}>${
-    { none: "No lights", wled: "WLED (LED strip over Wi-Fi/Ethernet)", openrgb: "OpenRGB (PC RGB hardware)" }[b] || b}</option>`).join("");
-  $("#wledHost").value = cfg.rgb.wled_host; $("#idleAfter").value = cfg.rgb.idle_after_s;
-  syncWled();
+  layout = JSON.parse(JSON.stringify(cfg.rgb.outputs || [])); layoutDirty = false;
+  liveOutputs = state.rgb_outputs || []; $("#addPanel").innerHTML = "";
+  drawLayout();
+  $("#idleAfter").value = cfg.rgb.idle_after_s;
   for (const card of $$("[data-prof]")) {
     const p = cfg.rgb[card.dataset.prof];
     card.innerHTML = card.firstElementChild.outerHTML + `
@@ -385,8 +415,64 @@ function render(state) {
     <div>IP address</div><div>${esc(state.ips.join(", ") || "not connected")}</div>
     <div>Screen</div><div>${innerWidth}×${innerHeight} @ ${o}°</div>`;
 }
-function syncWled() { $("#wledHost").style.display = $("#rgbBackend").value === "wled" ? "" : "none"; }
-$("#rgbBackend").addEventListener("change", syncWled);
+/* ------------------------------------------------------------------ cabinet layout */
+const newId = () => "o" + Math.random().toString(36).slice(2, 9);
+const statusFor = id => liveOutputs.filter(s => s.id === id);
+function drawLayout() {
+  $("#outputs").innerHTML = layout.map((o, i) => {
+    const st = statusFor(o.id), leds = st.reduce((n, s) => n + s.leds, 0), err = (st.find(s => s.error) || {}).error;
+    const what = o.type === "wled" ? `WLED ${o.target}` : o.target === "*" ? "All other OpenRGB devices" : o.target;
+    const info = !o.enabled ? "Off" : layoutDirty && !st.length ? "Save to apply"
+      : err ? err : st.length ? `${leds} LEDs` + (st.length > 1 ? ` on ${st.length} devices` : "") : "Save to apply";
+    const ov = o.override;
+    return `<div class="out ${err && o.enabled ? "err" : ""} ${o.enabled ? "" : "off"}" data-i="${i}">
+      <div class="out-h"><span class="num">${i + 1}</span>
+        <div class="t"><div>${esc(ROLE_LABELS[o.role] || o.role)} · ${esc(what)}</div><small>${esc(info)}</small></div></div>
+      <div class="row">
+        <select data-f="role" aria-label="Position">${roles.map(r => `<option value="${r}" ${r === o.role ? "selected" : ""}>${ROLE_LABELS[r] || r}</option>`).join("")}</select>
+        <select data-f="override" aria-label="Effect"><option value="">Follow the show</option>${effects.map(x =>
+          `<option value="${x}" ${ov && ov.effect === x ? "selected" : ""}>Own effect: ${EFFECT_LABELS[x] || x}</option>`).join("")}</select>
+        ${ov ? `<input type="color" data-f="ocolor" value="${esc(ov.color || "#ffffff")}" aria-label="Override colour">` : ""}
+        <button data-f="reverse" class="${o.reverse ? "sel" : ""}">⇄ Reverse</button>
+        <button data-f="enabled">${o.enabled ? "Turn off" : "Turn on"}</button>
+        <button data-f="up" ${i === 0 ? "disabled" : ""} aria-label="Move up">▲</button>
+        <button data-f="down" ${i === layout.length - 1 ? "disabled" : ""} aria-label="Move down">▼</button>
+        <button data-f="remove" class="danger">Remove</button>
+      </div></div>`;
+  }).join("") || '<p class="hint" style="margin-top:10px">No lights yet. Add a WLED controller or an OpenRGB device.</p>';
+  const on = layout.filter(o => o.enabled);
+  $("#track").style.display = on.length ? "" : "none";
+  $("#track").innerHTML = on.map(o => {
+    const leds = statusFor(o.id).reduce((n, s) => n + s.leds, 0) || 10;
+    return `<div class="seg" data-id="${esc(o.id)}" style="flex-grow:${leds}"><span>${layout.indexOf(o) + 1}</span></div>`;
+  }).join("");
+}
+function layoutChanged() {
+  layoutDirty = true; drawLayout();
+  msg("#rgbMsg", "Layout changed. Tap Save lighting to apply it.", "");
+}
+$("#outputs").addEventListener("change", e => {
+  const el = e.target, box = el.closest(".out"); if (!box) return;
+  const o = layout[+box.dataset.i];
+  if (el.dataset.f === "role") o.role = el.value;
+  if (el.dataset.f === "override") o.override = el.value ? { effect: el.value, color: (o.override && o.override.color) || cfg.rgb.active.color } : null;
+  if (el.dataset.f === "ocolor") o.override.color = el.value;
+  layoutChanged();
+});
+$("#outputs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-f]"); if (!b) return;
+  const i = +b.closest(".out").dataset.i, f = b.dataset.f;
+  if (f === "reverse") layout[i].reverse = !layout[i].reverse;
+  else if (f === "enabled") layout[i].enabled = !layout[i].enabled;
+  else if (f === "up") [layout[i - 1], layout[i]] = [layout[i], layout[i - 1]];
+  else if (f === "down") [layout[i + 1], layout[i]] = [layout[i], layout[i + 1]];
+  else if (f === "remove") layout.splice(i, 1);
+  layoutChanged();
+});
+function addOutput(type, target) {
+  layout.push({ id: newId(), type, target, role: "other", reverse: false, enabled: true, override: null });
+  $("#addPanel").innerHTML = ""; osk.hide(); layoutChanged();
+}
 
 let volTimer;
 $("#vol").addEventListener("input", e => {
@@ -396,7 +482,7 @@ $("#vol").addEventListener("input", e => {
 });
 
 function rgbPatch() {
-  const out = { backend: $("#rgbBackend").value, wled_host: $("#wledHost").value.trim(), idle_after_s: +$("#idleAfter").value || 60 };
+  const out = { outputs: layout, idle_after_s: +$("#idleAfter").value || 60 };
   for (const card of $$("[data-prof]")) {
     const p = {}; for (const el of $$("[data-k]", card)) p[el.dataset.k] = el.type === "range" ? +el.value : el.value;
     out[card.dataset.prof] = p;
@@ -418,6 +504,29 @@ const actions = {
   async saveIdleReload() { render(await api("/api/settings", { game: { idle_reload_min: +$("#idleReload").value || 0 } })); },
   async orient(v) { render(await api("/api/settings", { display: { orientation: +v } })); },
   async cursor(v) { render(await api("/api/settings", { display: { hide_cursor: v === "1" } })); },
+  addWled() {
+    $("#addPanel").innerHTML = `<div class="row" style="margin-top:10px">
+      <input type="text" id="newWled" class="grow" placeholder="WLED address, e.g. 192.168.1.50" data-osk spellcheck="false">
+      <button class="pri" data-act="confirmWled">Add</button><button data-act="cancelAdd">Cancel</button></div>`;
+    $("#newWled").focus();
+  },
+  confirmWled() {
+    const host = $("#newWled").value.trim();
+    if (!/^[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(host)) return msg("#rgbMsg", "Enter the WLED controller's IP address or hostname.", "err");
+    addOutput("wled", host);
+  },
+  cancelAdd() { $("#addPanel").innerHTML = ""; osk.hide(); },
+  async addOpenrgb() {
+    $("#addPanel").innerHTML = '<p class="hint" style="margin-top:10px">Looking for OpenRGB devices…</p>';
+    const r = await api("/api/lights/discover", {});
+    const used = new Set(layout.filter(o => o.type === "openrgb").map(o => o.target));
+    const items = r.openrgb.filter(d => !used.has(d.name)).map(d =>
+      `<button data-act="confirmOrgb" data-v="${esc(d.name)}">${esc(d.name)} · ${d.leds} LEDs</button>`);
+    if (!used.has("*")) items.push(`<button data-act="confirmOrgb" data-v="*">All other OpenRGB devices</button>`);
+    $("#addPanel").innerHTML = (r.error ? `<p class="msg err">${esc(r.error)}</p>` : "") +
+      `<div class="row" style="margin-top:10px">${items.join("")}<button data-act="cancelAdd">Cancel</button></div>`;
+  },
+  confirmOrgb(v) { addOutput("openrgb", v); },
   async saveRgb() {
     try { const s = await api("/api/settings", { rgb: rgbPatch() }); render(s);
       if (!s.rgb_error) msg("#rgbMsg", "Lighting saved.", "ok"); }

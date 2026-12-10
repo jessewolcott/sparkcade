@@ -56,6 +56,7 @@ class Config:
             except ValueError:
                 pass
         self.data = deep_merge(defaults, data)
+        self.data["rgb"] = rgb.migrate(self.data["rgb"])  # old single-backend configs
 
     def get(self):
         with self.lock:
@@ -430,11 +431,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 return self._send(403, {"error": "locked"})
             return self._send(200, self.app.full_state())
-        if path == "/api/audio":
+        if path == "/api/lights/live":
             if not self._authorized():
                 return self._send(403, {"error": "locked"})
-            return self._send(200, dict(self.app.lights.engine.audio_level(),
-                                        status=self.app.lights.status, error=self.app.lights.last_error))
+            return self._send(200, self.app.lights.engine.live())
         self._send(404, {"error": "not found"})
 
     def _events(self):
@@ -510,8 +510,8 @@ class App:
         c = self.cfg.get()
         c["operator"]["pin_set"] = bool(c["operator"].pop("pin", ""))
         return {"config": c, "ips": local_ips(), "rgb_error": self.lights.last_error,
-                "rgb_status": self.lights.status,
-                "rgb_backends": rgb.BACKENDS, "rgb_effects": rgb.EFFECTS,
+                "rgb_status": self.lights.status, "rgb_outputs": self.lights.engine.outputs_status,
+                "rgb_roles": rgb.ROLES, "rgb_effects": rgb.EFFECTS,
                 "public": self.public_state()}
 
     def action(self, path, body):
@@ -579,6 +579,14 @@ class App:
                 self.lights.apply(c, idle=False)
                 self.lights.wait()
             return self.full_state()
+
+        if path == "/api/lights/discover":
+            try:
+                return {"openrgb": rgb.discover_openrgb(), "error": None}
+            except OSError:
+                return {"openrgb": [], "error": "OpenRGB service not reachable (check: systemctl status sparkcade-openrgb)"}
+            except Exception as e:
+                return {"openrgb": [], "error": f"OpenRGB error: {e}"}
 
         if path == "/api/rgb/test":
             c = self.cfg.get()

@@ -297,6 +297,89 @@ class FakeWLED:
         self.sock.close()
 
 
+
+def out(id, type, target, **kw):
+    return {"id": id, "type": type, "target": target, "role": kw.get("role", "other"),
+            "reverse": kw.get("reverse", False), "enabled": kw.get("enabled", True),
+            "override": kw.get("override")}
+
+
+RAINBOW = {"effect": "rainbow", "color": "#ff0000", "brightness": 100, "speed": 50}
+
+
+def hue(px):
+    import colorsys
+    return colorsys.rgb_to_hsv(*(c / 255 for c in px))[0]
+
+
+class LayoutDrawTest(unittest.TestCase):
+    """Drive one frame through the layout with recording sinks (no hardware, no timing)."""
+
+    def draw(self, sizes, outputs, prof=RAINBOW):
+        eng = rgb.LightEngine()
+        got = {}
+
+        def make(o, n):
+            return rgb._Sink(o, o["id"], n, lambda colors, k=o["id"]: got.setdefault(k, colors))
+        eng._resolve = lambda outs: [make(o, n) for o, n in zip(outs, sizes)]
+        eng._draw(outputs, prof)
+        return got, eng
+
+    def assert_continuous(self, colors, n_total):
+        step = 1 / n_total
+        for a, b in zip(colors, colors[1:]):
+            self.assertAlmostEqual((hue(b) - hue(a)) % 1.0, step, delta=0.006)
+
+    def test_track_flows_across_outputs(self):
+        outs = [out("a", "openrgb", "Strip"), out("b", "wled", "10.0.0.5"), out("c", "openrgb", "Fan")]
+        got, eng = self.draw([30, 60, 8], outs)
+        self.assertEqual([len(got[k]) for k in "abc"], [30, 60, 8])
+        self.assert_continuous(got["a"] + got["b"] + got["c"], 98)  # one rainbow around the cabinet
+        self.assertEqual(eng.status, "3 of 3 light outputs running, 98 LEDs")
+        self.assertEqual(len(eng.preview["b"]), rgb.PREVIEW_SAMPLES)
+
+    def test_reverse_flips_only_that_output(self):
+        outs = [out("a", "wled", "h1"), out("b", "wled", "h2", reverse=True)]
+        got, _ = self.draw([20, 20], outs)
+        self.assert_continuous(got["a"] + got["b"][::-1], 40)
+
+    def test_override_leaves_the_track(self):
+        outs = [out("a", "wled", "h1"), out("m", "wled", "h2", role="marquee",
+                                           override={"effect": "static", "color": "#ffffff"}),
+                out("c", "wled", "h3")]
+        got, _ = self.draw([25, 40, 25], outs)
+        self.assertEqual(set(got["m"]), {(255, 255, 255)})          # steady white marquee
+        self.assert_continuous(got["a"] + got["c"], 50)             # the rest still flows as one track
+
+    def test_override_follows_profile_brightness(self):
+        dim = dict(RAINBOW, brightness=50)
+        got, _ = self.draw([4], [out("m", "wled", "h", override={"effect": "static", "color": "#ffffff"})], dim)
+        self.assertEqual(got["m"][0], (128, 128, 128))
+
+
+class LayoutConfigTest(unittest.TestCase):
+    def test_migrate_old_configs(self):
+        self.assertEqual(rgb.migrate({"backend": "wled", "wled_host": "10.0.0.5", "idle_after_s": 60})["outputs"][0]["target"], "10.0.0.5")
+        self.assertEqual(rgb.migrate({"backend": "openrgb", "wled_host": ""})["outputs"][0]["target"], "*")
+        self.assertEqual(rgb.migrate({"backend": "none", "wled_host": "", "outputs": []})["outputs"], [])
+        new = {"outputs": [out("a", "wled", "x")], "idle_after_s": 60}
+        self.assertIs(rgb.migrate(new), new)
+        self.assertNotIn("backend", rgb.migrate({"backend": "wled", "wled_host": "h", "outputs": []}))
+
+    def test_validate(self):
+        ok = rgb.validate({"outputs": [out("a", "wled", "192.168.1.50:80"), out("b", "openrgb", "*")]})
+        self.assertEqual(len(ok["outputs"]), 2)
+        bad = [
+            [out("a", "hue", "x")], [out("a", "wled", "evil host;")], [out("a", "openrgb", "")],
+            [out("a", "wled", "x", role="ceiling")], [out("a", "wled", "x"), out("a", "wled", "y")],
+            [out("bad id!", "wled", "x")], [out("a", "wled", "x", override={"color": "#fff000"})],
+            [out(f"o{i}", "wled", "x") for i in range(17)],
+        ]
+        for outputs in bad:
+            with self.assertRaises(ValueError, msg=outputs[0]):
+                rgb.validate({"outputs": outputs})
+
+
 class EngineTest(unittest.TestCase):
     def setUp(self):
         self.audio_script = os.path.join(os.path.dirname(__file__), "_fake_parec.py")
@@ -314,56 +397,85 @@ class EngineTest(unittest.TestCase):
         os.environ.pop("SPARKCADE_AUDIO_CMD", None)
         os.remove(self.audio_script)
 
+    def engine(self, orgb_port=None):
+        eng = rgb.LightEngine()
+        if orgb_port:
+            eng.openrgb.port = orgb_port
+        eng.start()
+        return eng
+
     def test_openrgb_music_stream(self):
         fake = FakeOpenRGB([("Strip", 30, False), ("Fan", 8, False)])
-        eng = rgb.LightEngine()
-        eng.openrgb.port = fake.port
-        eng.start()
+        eng = self.engine(fake.port)
         try:
-            eng.set({"backend": "openrgb"}, {"effect": "music", "color": "#00e5ff", "brightness": 90, "speed": 50})
+            eng.set({"outputs": [out("all", "openrgb", "*")]},
+                    {"effect": "music", "color": "#00e5ff", "brightness": 90, "speed": 50})
             self.assertIsNone(eng.wait_applied(3))
             time.sleep(4)
             frames = [f for f in fake.frames if f[0] == 0]
-            self.assertGreater(len(frames), 80)              # ~30 fps for 4 s
+            self.assertGreater(len(frames), 80)               # ~30 fps for 4 s
             self.assertGreaterEqual(eng.audio.analyzer.beats, 4)
-            self.assertIn("Strip (30 LEDs)", eng.status)
             powers = [sum(map(sum, cols)) for _, cols in frames]
-            self.assertGreater(max(powers), 2 * min(powers))  # lights move with the music
-            # Switching to a static colour stops audio capture and paints once.
-            eng.set({"backend": "openrgb"}, {"effect": "static", "color": "#ff0000", "brightness": 100, "speed": 50})
+            self.assertGreater(max(powers), 2 * min(powers))   # lights move with the music
+            eng.set({"outputs": [out("all", "openrgb", "*")]},
+                    {"effect": "static", "color": "#ff0000", "brightness": 100, "speed": 50})
             eng.wait_applied(2)
-            time.sleep(0.5)
+            time.sleep(0.6)
             self.assertEqual(fake.frames[-1][1][0], (255, 0, 0))
-            self.assertFalse(eng.audio.snapshot()["running"])
+            self.assertFalse(eng.audio.snapshot()["running"])  # capture stops without music
         finally:
             eng.audio.stop()
             fake.close()
 
     def test_openrgb_service_down(self):
-        eng = rgb.LightEngine()
-        eng.openrgb.port = 1  # nothing listens here
-        eng.start()
-        eng.set({"backend": "openrgb"}, {"effect": "static", "color": "#ff0000", "brightness": 100, "speed": 50})
+        eng = self.engine(orgb_port=1)  # nothing listens here
+        eng.set({"outputs": [out("all", "openrgb", "*")]}, {"effect": "static", "color": "#ff0000", "brightness": 100})
         self.assertIn("sparkcade-openrgb", eng.wait_applied(3) or "")
 
-    def test_wled_music_then_effect(self):
-        wled = FakeWLED(leds=600)  # >489 LEDs needs two DNRGB packets per frame
-        eng = rgb.LightEngine()
-        eng.start()
+    def test_mixed_wled_and_openrgb_layout(self):
+        fake = FakeOpenRGB([("Strip", 30, False), ("Fan", 8, False), ("Fan", 12, False)])
+        wled = FakeWLED(leds=60)
+        eng = self.engine(fake.port)
         try:
-            eng.set({"backend": "wled", "wled_host": wled.host},
+            outputs = [out("strip", "openrgb", "Strip", role="left"),
+                       out("wled", "wled", wled.host, role="marquee"),
+                       out("rest", "openrgb", "*", role="right"),
+                       out("ghost", "openrgb", "Missing Device"),
+                       out("off", "wled", "10.255.255.1", enabled=False)]
+            eng.set({"outputs": outputs}, {"effect": "static", "color": "#ff0000", "brightness": 100})
+            eng.wait_applied(3)
+            time.sleep(0.8)
+            # Every real device lit; duplicate names told apart; missing device reported.
+            self.assertEqual({d for d, _ in fake.frames}, {0, 1, 2})
+            self.assertTrue(wled.udp and len(wled.udp[-1]) == 4 + 60 * 3)
+            self.assertEqual(wled.udp[-1][4:7], bytes((255, 0, 0)))
+            labels = {s["label"]: s for s in eng.outputs_status}
+            self.assertIn("Right side · Fan #2", labels)
+            self.assertEqual(labels["Right side · Fan #2"]["leds"], 12)
+            self.assertIn("device not found", labels["Other · Missing Device"]["error"])
+            self.assertNotIn("off", {s["id"] for s in eng.outputs_status})  # disabled outputs aren't driven
+            self.assertIn("Missing Device", eng.error)
+            self.assertEqual(eng.status, "4 of 5 light outputs running, 110 LEDs")
+            self.assertEqual(set(eng.preview), {"strip", "wled", "rest", "ghost"})
+            # Removing all OpenRGB outputs releases the OpenRGB connection.
+            eng.set({"outputs": [outputs[1]]}, {"effect": "static", "color": "#00ff00", "brightness": 100})
+            eng.wait_applied(2)
+            self.assertFalse(eng.openrgb.connected)
+        finally:
+            fake.close()
+            wled.close()
+
+    def test_wled_music_large_strip(self):
+        wled = FakeWLED(leds=600)  # >489 LEDs needs two DNRGB packets per frame
+        eng = self.engine()
+        try:
+            eng.set({"outputs": [out("w", "wled", wled.host)]},
                     {"effect": "music", "color": "#ff2bd6", "brightness": 80, "speed": 50})
             time.sleep(2)
             self.assertGreater(len(wled.udp), 60)
-            starts = {(p[2] << 8) | p[3] for p in wled.udp}
-            self.assertEqual(starts, {0, 489})
-            self.assertTrue(all(p[0] == 4 and p[1] == 2 for p in wled.udp))
+            self.assertEqual({(p[2] << 8) | p[3] for p in wled.udp}, {0, 489})
+            self.assertTrue(all(p[0] == 4 and p[1] == rgb.WLED_TIMEOUT_S for p in wled.udp))
             self.assertEqual(len(wled.udp[0]), 4 + 489 * 3)
-            eng.set({"backend": "wled", "wled_host": wled.host},
-                    {"effect": "rainbow", "color": "#ff2bd6", "brightness": 50, "speed": 50})
-            eng.wait_applied(2)
-            self.assertEqual(wled.json_posts[-1]["seg"][0]["fx"], 9)
-            self.assertFalse(wled.json_posts[-1]["live"])
         finally:
             eng.audio.stop()
             wled.close()
