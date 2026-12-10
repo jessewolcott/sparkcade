@@ -1,17 +1,42 @@
-# SparkCade OS
+<p align="center">
+  <img src="docs/banner.svg" alt="SparkCade OS: Linux arcade kiosk for Unity Spark games" width="100%">
+</p>
 
-A locked-down Linux arcade appliance for **Unity Spark / Unity Play** games.
-It boots straight into one game, full screen. It has RGB lighting, landscape or portrait
-cabinet support, and an operator menu behind a physical key.
+<p align="center">
+  <img alt="Debian 13" src="https://img.shields.io/badge/Debian-13_trixie-A81D33?style=for-the-badge&logo=debian&logoColor=white">
+  <img alt="x86-64 and Raspberry Pi" src="https://img.shields.io/badge/runs_on-x86--64_%7C_Raspberry_Pi-00e5ff?style=for-the-badge">
+  <img alt="Sway and Chromium" src="https://img.shields.io/badge/Sway_%2B_Chromium-kiosk-ff2bd6?style=for-the-badge">
+  <img alt="Python standard library" src="https://img.shields.io/badge/python-stdlib_only-3ddc84?style=for-the-badge&logo=python&logoColor=white">
+</p>
 
-```
-power on → quiet boot → Sway (no key bindings) → Chromium kiosk → local wrapper page → game iframe
-                                                                         ▲
-                     operator key (USB encoder / keyboard) → sparkcade daemon ─┘ ops menu overlay
-```
+<p align="center">
+  <b>A locked-down Linux arcade appliance for Unity Spark / Unity Play games.</b><br>
+  It boots straight into one game, full screen. It has RGB lighting, portrait or landscape cabinet support,<br>
+  and an operator menu behind a physical key.
+</p>
 
-Default game: [LỘN XỘN (lonxon)](https://play.unity.com/en/games/0848f937-4cfe-4137-a614-cbac2d6331be/lon-xon-lonxon).
-You can switch games from the ops menu.
+<p align="center">
+  Default game: <a href="https://play.unity.com/en/games/0848f937-4cfe-4137-a614-cbac2d6331be/lon-xon-lonxon">LỘN XỘN (lonxon)</a>. You can switch games from the ops menu.
+</p>
+
+<p align="center">
+  <img src="docs/features.svg" alt="Operator key, RGB lighting, portrait or landscape, locked down" width="100%">
+</p>
+
+## The operator menu
+
+Hold the operator key and the menu slides over the running game. It's built for touchscreens: big buttons, an on-screen keyboard, and a PIN pad.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/ops-game.jpg" alt="Ops menu: game tab with saved games"></td>
+    <td width="50%"><img src="docs/ops-lights.jpg" alt="Ops menu: lighting tab with playing and idle profiles"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Game:</b> paste a Unity Play link, then switch between saved games</sub></td>
+    <td align="center"><sub><b>Lights:</b> separate <i>playing</i> and <i>idle/attract</i> profiles</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -94,6 +119,10 @@ Settings are saved in `/var/lib/sparkcade/config.json`.
 
 ## How it works
 
+<p align="center">
+  <img src="docs/architecture.svg" alt="Boot chain: power on, systemd, Sway, Chromium kiosk, wrapper page with the game iframe. The sparkcade daemon reads the operator key and drives lights, rotation, volume and power." width="100%">
+</p>
+
 The Unity Play page shows each game inside a frame served from Unity's player host. SparkCade loads that player directly:
 
 ```
@@ -122,6 +151,7 @@ So the game, or anything else in the browser, can't change settings.
 
 ```
 install.sh                          Installer for Debian 13 / Raspberry Pi OS
+docs/                               README graphics and screenshots
 image/                              mkosi config for a bootable x86-64 UEFI disk image
 rootfs/                             Files copied onto the target system
   opt/sparkcade/server.py           Daemon: wrapper page, ops API, operator key, lights, rotation, volume, power
