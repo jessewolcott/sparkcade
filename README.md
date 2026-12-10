@@ -11,7 +11,7 @@
 
 <p align="center">
   <b>A locked-down Linux arcade appliance for Unity Spark / Unity Play games.</b><br>
-  It boots straight into one game, full screen. It has RGB lighting, portrait or landscape cabinet support,<br>
+  It boots straight into one game, full screen. It has RGB lighting, portrait or landscape cabinet support,
   and an operator menu behind a physical key.
 </p>
 
