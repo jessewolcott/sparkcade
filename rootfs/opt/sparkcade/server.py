@@ -353,19 +353,25 @@ class Activity(threading.Thread):
 
 
 class Lights:
+    """Thin wrapper around the light engine thread (see rgb.py)."""
+
     def __init__(self):
-        self.lock = threading.Lock()
-        self.last_error = None
+        self.engine = rgb.LightEngine()
+        self.engine.start()
 
     def apply(self, cfg, idle=False):
-        profile = cfg["rgb"]["idle" if idle else "active"]
-        with self.lock:
-            try:
-                rgb.apply(cfg["rgb"], profile)
-                self.last_error = None
-            except Exception as e:  # lighting must never take the kiosk down
-                self.last_error = str(e)
-                print("rgb:", e)
+        self.engine.set(cfg["rgb"], cfg["rgb"]["idle" if idle else "active"])
+
+    def wait(self):
+        return self.engine.wait_applied()
+
+    @property
+    def last_error(self):
+        return self.engine.error
+
+    @property
+    def status(self):
+        return self.engine.status
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -424,6 +430,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 return self._send(403, {"error": "locked"})
             return self._send(200, self.app.full_state())
+        if path == "/api/audio":
+            if not self._authorized():
+                return self._send(403, {"error": "locked"})
+            return self._send(200, dict(self.app.lights.engine.audio_level(),
+                                        status=self.app.lights.status, error=self.app.lights.last_error))
         self._send(404, {"error": "not found"})
 
     def _events(self):
@@ -499,6 +510,7 @@ class App:
         c = self.cfg.get()
         c["operator"]["pin_set"] = bool(c["operator"].pop("pin", ""))
         return {"config": c, "ips": local_ips(), "rgb_error": self.lights.last_error,
+                "rgb_status": self.lights.status,
                 "rgb_backends": rgb.BACKENDS, "rgb_effects": rgb.EFFECTS,
                 "public": self.public_state()}
 
@@ -565,12 +577,14 @@ class App:
                 apply_volume(c)
             if "rgb" in patch:
                 self.lights.apply(c, idle=False)
+                self.lights.wait()
             return self.full_state()
 
         if path == "/api/rgb/test":
             c = self.cfg.get()
             self.lights.apply(c, idle=bool(body.get("idle")))
-            return {"ok": self.lights.last_error is None, "error": self.lights.last_error}
+            err = self.lights.wait()
+            return {"ok": err is None, "error": err, "status": self.lights.status}
 
         if path == "/api/system/power":
             action = body.get("action")

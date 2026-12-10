@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenRGB SDK server for SparkCade lighting
+Documentation=https://openrgb.org
+After=systemd-modules-load.service systemd-udev-settle.service
+Before=sparkcade.service
+
+[Service]
+# Root is needed for SMBus/I2C, HID and USB-serial access to RGB hardware.
+# The SDK server only listens on 127.0.0.1 (when OpenRGB supports --server-host).
+Environment=QT_QPA_PLATFORM=offscreen
+StateDirectory=sparkcade-openrgb
+WorkingDirectory=/var/lib/sparkcade-openrgb
+ExecStart=/opt/sparkcade/openrgb-server.sh
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

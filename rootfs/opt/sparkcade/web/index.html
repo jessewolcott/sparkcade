@@ -63,6 +63,10 @@
   .orient i { display: block; border: 3px solid currentColor; border-radius: 4px; }
   .msg { min-height: 22px; margin-top: 10px; color: var(--dim); } .msg.err { color: var(--danger); } .msg.ok { color: var(--ok); }
   .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; } .kv div:nth-child(odd) { color: var(--dim); }
+  .meter { position: relative; height: 14px; border-radius: 7px; background: #0b0d14; border: 1px solid var(--line); overflow: hidden; }
+  .meter i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .08s linear; }
+  .beat { width: 14px; height: 14px; border-radius: 50%; background: var(--line); flex: none; transition: background .05s; }
+  .beat.on { background: var(--accent2); box-shadow: 0 0 12px var(--accent2); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .orient { grid-template-columns: repeat(2, 1fr); } }
 
@@ -145,6 +149,15 @@
         </div>
         <label class="f">Switch to idle lighting after (seconds without input)</label>
         <input type="number" id="idleAfter" min="5" max="3600" style="max-width:140px" data-osk>
+        <div class="msg" id="rgbStatus"></div>
+      </div>
+      <div class="card" id="soundCard">
+        <h2>Sound reactive</h2>
+        <div class="row">
+          <div class="beat" id="beatDot"></div>
+          <div class="meter grow"><i id="levelBar"></i></div>
+        </div>
+        <div class="msg" id="soundMsg">Choose the <b>music</b> effect to light up to the game's sound and beat. In music mode, the speed slider sets beat sensitivity.</div>
       </div>
       <div class="two">
         <div class="card" data-prof="active"><h2>While playing</h2></div>
@@ -291,7 +304,27 @@ $("#pinPad").addEventListener("click", async e => {
 const TABS = $$(".sec").map(s => s.dataset.tab);
 $("#tabs").innerHTML = TABS.map(t => `<button class="tab" data-tab="${t}">${t}</button>`).join("");
 $("#tabs").addEventListener("click", e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
+const EFFECT_LABELS = { music: "music (sound-reactive)", static: "static colour", breathe: "breathe",
+  colorloop: "colour loop", rainbow: "rainbow wave", blink: "blink", off: "off" };
+let audioTimer = null, lastBeats = 0;
+function pollAudio(on) {
+  clearInterval(audioTimer); audioTimer = null;
+  if (!on) return;
+  audioTimer = setInterval(async () => {
+    if (!token || !$("#ops").classList.contains("show")) return pollAudio(false);
+    try {
+      const a = await api("/api/audio");
+      $("#levelBar").style.width = Math.round(a.level * 100) + "%";
+      if (a.beats !== lastBeats) { lastBeats = a.beats; const d = $("#beatDot"); d.classList.add("on"); setTimeout(() => d.classList.remove("on"), 90); }
+      msg("#rgbStatus", a.status || "", a.error ? "err" : "ok");
+      if (a.error) msg("#rgbMsg", "Lighting error: " + a.error, "err");
+      $("#soundMsg").textContent = !a.running ? "Sound capture is off. It starts when a lighting profile uses the music effect and lights are enabled."
+        : "Listening to the game's audio.";
+    } catch (e) { pollAudio(false); }
+  }, 120);
+}
 function showTab(t) {
+  pollAudio(t === "Lights");
   $$(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".sec").forEach(s => s.classList.toggle("on", s.dataset.tab === t));
 }
@@ -334,12 +367,13 @@ function render(state) {
     const p = cfg.rgb[card.dataset.prof];
     card.innerHTML = card.firstElementChild.outerHTML + `
       <label class="f">Effect</label>
-      <select data-k="effect">${effects.map(x => `<option ${x === p.effect ? "selected" : ""}>${x}</option>`).join("")}</select>
+      <select data-k="effect">${effects.map(x => `<option value="${x}" ${x === p.effect ? "selected" : ""}>${EFFECT_LABELS[x] || x}</option>`).join("")}</select>
       <label class="f">Colour</label><input type="color" data-k="color" value="${p.color}">
       <label class="f">Brightness</label><input type="range" data-k="brightness" min="0" max="100" value="${p.brightness}">
-      <label class="f">Speed</label><input type="range" data-k="speed" min="0" max="100" value="${p.speed}">`;
+      <label class="f">Speed / beat sensitivity</label><input type="range" data-k="speed" min="0" max="100" value="${p.speed}">`;
   }
-  msg("#rgbMsg", state.rgb_error ? "Last lighting error: " + state.rgb_error : "", state.rgb_error ? "err" : "");
+  msg("#rgbMsg", state.rgb_error ? "Lighting error: " + state.rgb_error : "", state.rgb_error ? "err" : "");
+  msg("#rgbStatus", state.rgb_status || "", state.rgb_error ? "err" : "ok");
   // sound
   $("#vol").value = cfg.sound.volume; $("#volVal").textContent = cfg.sound.volume + "%";
   // operator

@@ -39,7 +39,7 @@ if [ "$CHROOT" = 0 ]; then
 apt-get update
 apt-get install -y --no-install-recommends \
   sway swaybg chromium python3 python3-evdev curl ca-certificates \
-  pipewire pipewire-pulse wireplumber dbus-user-session \
+  pipewire pipewire-pulse wireplumber dbus-user-session pulseaudio-utils \
   libgl1-mesa-dri mesa-vulkan-drivers fonts-noto-core fonts-noto-color-emoji \
   polkitd sudo iproute2 xkb-data
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
@@ -72,7 +72,7 @@ log "Installing SparkCade files"
 cp -a "$HERE/rootfs/." /
 chown -R root:root /opt/sparkcade /etc/chromium /etc/sudoers.d/sparkcade
 chmod 440 /etc/sudoers.d/sparkcade
-chmod 755 /opt/sparkcade/launch.sh /opt/sparkcade/server.py
+chmod 755 /opt/sparkcade/launch.sh /opt/sparkcade/server.py /opt/sparkcade/openrgb-server.sh
 install -d -o kiosk -g kiosk -m 750 /var/lib/sparkcade
 # Raspberry Pi OS ships Chromium as chromium-browser with policies in the same place;
 # Debian's package reads /etc/chromium/policies. Cover both.
@@ -128,8 +128,13 @@ fi
 [ "$CHROOT" = 1 ] || sysctl -q --system || true
 
 if [ "$WITH_OPENRGB" = 1 ] && command -v openrgb >/dev/null; then
-  log "Enabling SMBus access for OpenRGB"
+  log "Setting up the OpenRGB lighting service"
   echo i2c-dev > /etc/modules-load.d/sparkcade-i2c.conf
+  # Use our localhost-only service instead of any distro-provided one (they'd fight over port 6742).
+  systemctl disable openrgb.service 2>/dev/null || true
+  systemctl enable sparkcade-openrgb.service
+else
+  systemctl disable sparkcade-openrgb.service 2>/dev/null || true
 fi
 
 log "Done"

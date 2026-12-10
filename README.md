@@ -46,6 +46,7 @@ Hold the operator key and the menu slides over the running game. It's built for 
 - **Operator key.** Hold a physical key or button to open the ops menu. You can add a PIN.
 - **Orientation.** Landscape, portrait, or either one flipped 180°. Touch input rotates with the screen.
 - **RGB lighting.** Separate *playing* and *idle/attract* light profiles. Works with [WLED](https://kno.wled.ge/) LED strips or [OpenRGB](https://openrgb.org/) PC hardware.
+- **Sound-reactive lights.** The *music* effect listens to the game's own audio and pulses the lights to its loudness and beat. No changes to the game needed.
 - **Game switching.** Paste any `play.unity.com` game link. The kiosk keeps a list of saved games.
 - **Arcade niceties.** Volume control, reload after idle time, a "waiting for network" screen, and reboot/shutdown buttons.
 - **Touch friendly.** The ops menu has an on-screen keyboard and PIN pad, so no keyboard is needed in the cabinet.
@@ -110,12 +111,35 @@ This turns a keyswitch wired between GPIO17 and GND into the operator key.
 |---|---|
 | Game | Add a game by link or ID, switch between saved games, reload, and auto-reload after N idle minutes |
 | Display | Landscape / portrait / flipped, cursor auto-hide |
-| Lights | Controller (none / WLED / OpenRGB), *playing* and *idle* profiles (effect, colour, brightness, speed), idle timeout, preview |
+| Lights | Controller (none / WLED / OpenRGB) with live status, sound level and beat meter, *playing* and *idle* profiles (effect, colour, brightness, speed or beat sensitivity), idle timeout, preview |
 | Sound | Master volume |
 | Operator | Key name, hold time, PIN |
 | System | IP address, restart kiosk, reboot, shut down (each needs two taps) |
 
 Settings are saved in `/var/lib/sparkcade/config.json`.
+
+## Lighting
+
+### Effects
+| Effect | What it does |
+|---|---|
+| **music (sound-reactive)** | Listens to what the kiosk is playing. Loudness drives a VU meter that grows from the middle of the strip, every bass beat flashes white, and the colour steps around the colour wheel on each beat. The *speed* slider sets beat sensitivity. Default for *playing*. |
+| static colour, breathe, colour loop, rainbow wave, blink, off | Classic effects. *Rainbow wave* is the default for *idle/attract*. |
+
+**How the music effect works:** the daemon captures the default audio output's monitor with `parec` (PipeWire's PulseAudio
+layer), at 11 kHz mono. It tracks loudness with automatic gain, so quiet and loud games both fill the meter. It detects
+beats when bass energy (below 150 Hz) jumps well above its one-second average. Audio capture only runs while a
+profile in use has the music effect. It costs about 2% of one CPU core.
+
+### Controllers
+- **WLED:** built-in effects use WLED's JSON API, so the ESP32 animates them itself. The music effect streams frames at 30 fps
+  over WLED's realtime UDP protocol (DNRGB, port 21324). WLED goes back to its own effect two seconds after streaming stops.
+- **OpenRGB:** `sparkcade-openrgb.service` runs OpenRGB headless as an SDK server on `127.0.0.1:6742`, as root so it can reach
+  SMBus, HID and USB-serial devices. SparkCade puts every device in direct mode and streams all effects to it at 30 fps,
+  so effects look the same on every device. Hotplugged devices are picked up automatically.
+  - Check the service: `systemctl status sparkcade-openrgb`
+  - Its OpenRGB settings live in `/var/lib/sparkcade-openrgb/`. A DIY Arduino/ESP USB-serial strip (Adalight/TPM2) has to be
+    added to OpenRGB's settings there by hand for now: set it up in the OpenRGB app on another computer, then copy over `OpenRGB.json`.
 
 ## How it works
 
@@ -151,11 +175,15 @@ So the game, or anything else in the browser, can't change settings.
 
 ```
 install.sh                          Installer for Debian 13 / Raspberry Pi OS
+tests/                              Lighting tests (fake OpenRGB and WLED, synthesized music)
 docs/                               README graphics and screenshots
 image/                              mkosi config for a bootable x86-64 UEFI disk image
 rootfs/                             Files copied onto the target system
   opt/sparkcade/server.py           Daemon: wrapper page, ops API, operator key, lights, rotation, volume, power
-  opt/sparkcade/rgb.py              WLED and OpenRGB backends
+  opt/sparkcade/rgb.py              Light engine: effects, music mode, WLED and OpenRGB output
+  opt/sparkcade/audio.py            Audio capture, loudness and beat detection
+  opt/sparkcade/openrgb_sdk.py      OpenRGB SDK client (standard library only)
+  opt/sparkcade/openrgb-server.sh   Starts OpenRGB headless for sparkcade-openrgb.service
   opt/sparkcade/web/index.html      Game wrapper and ops menu UI
   opt/sparkcade/launch.sh           Starts the daemon and keeps Chromium running
   opt/sparkcade/sway.conf           Compositor config with no key bindings
@@ -178,6 +206,15 @@ Open <http://127.0.0.1:8080/> in Chrome. To simulate the operator key:
 curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/api/dev/operator-key
 ```
 
+Run the lighting tests (no hardware needed):
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+To feed the music effect from something other than `parec`, set `SPARKCADE_AUDIO_CMD` to a command that writes
+11025 Hz mono 16-bit little-endian PCM to stdout.
+
 ## Status
 
 - **Tested** on macOS against the live Unity servers:
@@ -185,12 +222,15 @@ curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/a
   - the ops menu UI;
   - token, PIN and cross-origin lockout;
   - switching games by link, and title lookup;
-  - WLED output;
+  - WLED output, including music-mode UDP streaming;
   - operator-key hold logic.
+- **Tested with fakes** (`tests/`): the OpenRGB SDK client, checked against OpenRGB's own serialization code
+  (protocols 0–3, hotplug); beat detection on synthesized music; the light engine end to end at about 30 fps.
 - **Not yet tested on real hardware:**
   - `install.sh` and the Sway/Chromium session;
   - rotation;
-  - OpenRGB;
+  - real OpenRGB hardware and the `sparkcade-openrgb` service;
+  - audio capture with `parec` on PipeWire, and how beat detection feels with real game music;
   - the Raspberry Pi GPIO key;
   - the mkosi image build.
 
