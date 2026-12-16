@@ -22,7 +22,7 @@
   "rgb": {
     "outputs": [],
     "game_events": {
-      "enabled": true,
+      "enabled": false,
       "follow_color": true,
       "reactions": {
         "start": {"fx": "none", "color": ""},

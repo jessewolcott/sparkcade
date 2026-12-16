@@ -485,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 return self._send(400, {"error": str(e)})
             self.app.lights.engine.game_event(m)
-            if m["event"] in ("start", "score", "hit", "power", "level"):
+            if self.app.cfg.get()["rgb"].get("game_events", {}).get("enabled") and m["event"] in ("start", "score", "hit", "power", "level"):
                 self.app.activity.touch()  # someone is playing
             return self._send(200, {"ok": True})
         if path == "/api/ops/unlock":
@@ -536,7 +536,7 @@ class App:
         c["operator"]["pin_set"] = bool(c["operator"].pop("pin", ""))
         return {"config": c, "ips": local_ips(), "rgb_error": self.lights.last_error,
                 "rgb_status": self.lights.status, "rgb_outputs": self.lights.engine.outputs_status,
-                "rgb_roles": rgb.ROLES, "rgb_effects": rgb.EFFECTS,
+                "rgb_roles": rgb.ROLES, "rgb_effects": rgb.EFFECTS, "rgb_sound_effects": rgb.SOUND_EFFECTS,
                 "public": self.public_state()}
 
     def action(self, path, body):

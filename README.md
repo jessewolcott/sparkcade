@@ -46,8 +46,8 @@ Hold the operator key and the menu slides over the running game. It's built for 
 - **Operator key.** Hold a physical key or button to open the ops menu. You can add a PIN.
 - **Orientation.** Landscape, portrait, or either one flipped 180°. Touch input rotates with the screen.
 - **RGB lighting.** Separate *playing* and *idle/attract* light profiles. Mix any number of [WLED](https://kno.wled.ge/) LED strips and [OpenRGB](https://openrgb.org/) PC devices in one cabinet layout, and effects flow across all of them as one track.
-- **Game-reactive lights.** Games can send events (score, miss, combo, win) that flash and colour the cabinet. [See it in action](#game-events).
-- **Sound-reactive lights.** The *music* effect listens to the game's own audio and pulses the lights to its loudness and beat. No changes to the game needed.
+- **Sound-reactive lights.** Eight effects follow the bass, mids, treble and beat of whatever the game plays. They work with any game, with no changes to it. [See them in action](#lighting).
+- **Patterns, flashing and spotlights.** Comet, theatre chase, twinkle, fire, strobe, a sweeping beam and more. RGB spotlights get their own mode.
 - **Game switching.** Paste any `play.unity.com` game link. The kiosk keeps a list of saved games.
 - **Arcade niceties.** Volume control, reload after idle time, a "waiting for network" screen, and reboot/shutdown buttons.
 - **Touch friendly.** The ops menu has an on-screen keyboard and PIN pad, so no keyboard is needed in the cabinet.
@@ -112,7 +112,7 @@ This turns a keyswitch wired between GPIO17 and GND into the operator key.
 |---|---|
 | Game | Add a game by link or ID, switch between saved games, reload, and auto-reload after N idle minutes |
 | Display | Landscape / portrait / flipped, cursor auto-hide |
-| Lights | Cabinet layout: add WLED controllers and OpenRGB devices, order them, set position, reverse, on/off and per-output effect, with a live preview of every output. Sound level and beat meter, *playing* and *idle* profiles (effect, colour, brightness, speed or beat sensitivity), idle timeout, preview |
+| Lights | Cabinet layout: add WLED controllers and OpenRGB devices, order them, set position, reverse, on/off and per-output effect, with a live preview of every output. Meters for loudness, bass, mids, treble and beat, *playing* and *idle* profiles (effect, colour, brightness, speed or beat sensitivity), idle timeout, preview |
 | Sound | Master volume |
 | Operator | Key name, hold time, PIN |
 | System | IP address, restart kiosk, reboot, shut down (each needs two taps) |
@@ -121,16 +121,43 @@ Settings are saved in `/var/lib/sparkcade/config.json`.
 
 ## Lighting
 
-### Effects
+<p align="center">
+  <img src="docs/lights.gif" width="600" alt="Animated cabinet cycling through sound effects (VU meter, spectrum, beat chase, ripple, sparkle, beat pulse) and patterns (spotlight sweep, comet, fire)">
+  <br><sub>Real light engine output, drawn on a cabinet diagram and driven by synthesized music. Render it again with <code>docs/render-lights-gif.py</code>.</sub>
+</p>
+
+### Sound-reactive effects
 | Effect | What it does |
 |---|---|
-| **music (sound-reactive)** | Listens to what the kiosk is playing. Loudness drives a VU meter that grows from the middle of the strip, every bass beat flashes white, and the colour steps around the colour wheel on each beat. The *speed* slider sets beat sensitivity. Default for *playing*. |
-| static colour, breathe, colour loop, rainbow wave, blink, off | Classic effects. *Rainbow wave* is the default for *idle/attract*. |
+| **VU meter** (`music`) | Loudness grows from the middle of the track, with a flash on the beat. Default for *playing*. |
+| **Spectrum** | Bass lights the middle, mids the area around it, treble both ends |
+| **Beat pulse** | Every light pulses together on the beat |
+| **Beat chase** | Each beat launches a comet along the track |
+| **Beat ripple** | Each beat sends a ring out from the middle |
+| **Bass glow and treble sparkle** | Bass sets the glow, treble adds white glitter |
+| **Beat flash** | White flash on the beat |
+| **Sound mix** | Switches between five of these every 32 beats |
 
-**How the music effect works:** the daemon captures the default audio output's monitor with `parec` (PipeWire's PulseAudio
-layer), at 11 kHz mono. It tracks loudness with automatic gain, so quiet and loud games both fill the meter. It detects
-beats when bass energy (below 150 Hz) jumps well above its one-second average. Audio capture only runs while a
-profile in use has the music effect. It costs about 2% of one CPU core.
+For these effects, the *speed* slider sets how easily a beat triggers. Colours step around the colour wheel with the beat in
+most of them. When the game is silent for a few seconds, the lights glow gently instead of going dark.
+
+**How it works:** the daemon captures the default audio output's monitor with `parec` (PipeWire's PulseAudio layer), at
+11 kHz mono. It splits the sound into bass (below 150 Hz), mids and treble (above 2 kHz), each with automatic gain, so quiet
+and loud games both work. A beat is a jump in bass energy well above its one-second average. Capture only runs while a
+sound-reactive effect is in use. Lighting uses about 2% of one CPU core on the development Mac.
+
+### Patterns
+Static colour, breathe, colour loop, rainbow wave (default for *idle/attract*), comet, theatre chase, twinkle, fire,
+spotlight sweep, blink, strobe, and off. These run without sound.
+
+### Flashing
+Beat flash, beat pulse, the VU meter's beat flash and strobe are all limited to **3 flashes per second**, because faster
+flashing can trigger photosensitive seizures. Consider a warning sign on a public cabinet if you use them.
+
+### Spotlights
+An RGB spotlight works if WLED or OpenRGB can drive it. Add it as an output and set its position to **Spotlight**. The whole
+lamp then shows one colour and follows the beat, instead of being a small slice of the strip. DMX stage fixtures and moving
+heads aren't supported. The *spotlight sweep* pattern is different: it moves a soft beam along an LED strip.
 
 ### Cabinet layout
 The Lights tab holds a list of **light outputs**. Each one is a WLED controller or an OpenRGB device. You can mix as many
@@ -139,7 +166,7 @@ as you like (up to 16 outputs).
 - **One track.** Outputs are joined in list order into one long strip. Every frame is drawn once across the whole track and
   then split between outputs, so a rainbow runs around the cabinet and the music meter spreads over every device. Beats
   hit all of them in the same frame.
-- **Per output:** a position label (marquee, left side, right side, top, control panel, underglow, speakers, other),
+- **Per output:** a position label (marquee, left side, right side, top, control panel, underglow, speakers, spotlight, other),
   **reverse** for a strip mounted backwards, **on/off**, and an optional **own effect** (for example a steady white
   marquee while the rest follows the show). An own effect uses that profile's brightness.
 - **Live preview.** A bar at the top shows each output sized by its LED count and coloured with what it is showing right now.
@@ -148,14 +175,11 @@ as you like (up to 16 outputs).
   Two devices with the same name are listed as `Name` and `Name #2`.
 - Old configs with a single controller are converted to a one-output layout on first start.
 
-### Game events
-<p align="center">
-  <img src="docs/lights.gif" width="600" alt="Animated cabinet: idle rainbow, then the lights fade to the song's pink, pulse on scores, flash red on misses, sweep a rainbow on a 100 combo, chase when the song is cleared, and fade to cyan at game over">
-  <br><sub>SparkCade's light engine reacting to a scripted LỘN XỘN session (simulated game and audio, real engine output). Render it again with <code>docs/render-lights-gif.py</code>.</sub>
-</p>
+### Game events (off by default)
+**Unity Spark games can't send these yet.** The support is here and tested with a stand-in game, waiting for the day they can.
+Until then, use the sound-reactive effects. To turn it on, open *Game events* at the bottom of the Lights tab.
 
-A game can drive the lights directly by posting small messages to the kiosk page. LỘN XỘN does this when
-**CABINET LIGHTS** is turned on in its own operator menu (F10).
+A game would drive the lights by posting small messages to the kiosk page:
 
 ```js
 window.top.postMessage({ source: "sparkcade", v: 1, event: "hit", value: 0, color: "#ff2bd6" }, "*");
@@ -171,13 +195,13 @@ window.top.postMessage({ source: "sparkcade", v: 1, event: "hit", value: 0, colo
 | `over` | game over, back to attract | slow fade to dim cyan |
 | `color` | mood change | sets the show colour |
 
-- The ops menu's **Game events** card turns this on or off, sets whether the game's colours replace the profile
+- The ops menu's **Game events** section turns this on or off, sets whether the game's colours replace the profile
   colour (they fade over half a second), and picks the reaction and colour for each event. Each row has a **Test** button,
   and the card shows the last event received, which is handy for checking a game's integration.
 - Reactions are drawn on top of whatever effect is running, across the whole track. Outputs with their own effect are left alone.
 - **Security:** messages arrive from a `data:` page inside the game, so their origin is `"null"`. The kiosk page
   accepts a message only if it comes from a window inside the game frame, then forwards it to the daemon. The daemon
-  checks every field and allows 40 events a second. Game events also count as player activity, so the lights switch to the
+  checks every field and allows 40 events a second. When enabled, game events also count as player activity, so the lights switch to the
   *playing* profile when a song starts.
 - No extra bridge is needed: the daemon that already drives WLED and OpenRGB runs the effects.
 
@@ -264,7 +288,7 @@ Run the lighting tests (no hardware needed):
 python3 -m unittest discover -s tests -v
 ```
 
-To feed the music effect from something other than `parec`, set `SPARKCADE_AUDIO_CMD` to a command that writes
+To feed the sound-reactive effects from something other than `parec`, set `SPARKCADE_AUDIO_CMD` to a command that writes
 11025 Hz mono 16-bit little-endian PCM to stdout.
 
 ## Status
@@ -277,11 +301,11 @@ To feed the music effect from something other than `parec`, set `SPARKCADE_AUDIO
   - the cabinet layout editor, end to end with a fake WLED controller and three fake OpenRGB devices;
   - operator-key hold logic.
 - **Tested with fakes** (`tests/`): the OpenRGB SDK client, checked against OpenRGB's own serialization code
-  (protocols 0–3, hotplug); beat detection on synthesized music; the light engine end to end at about 30 fps;
+  (protocols 0–3, hotplug); beat, bass, mid and treble detection on synthesized music; every effect; the flash limit; spotlights; the light engine end to end at about 30 fps;
   layouts (one continuous track across outputs, reverse, per-output effects, mixed WLED and OpenRGB, config migration).
 - **Game events tested with a stand-in game:** a fake game page, nested like LỘN XỘN's bridge, sent `start`, `hit` and `color`
-  through the kiosk page to a fake OpenRGB device. A message from outside the game frame was ignored. Not yet tested with the
-  real LỘN XỘN build.
+  through the kiosk page to a fake OpenRGB device. A message from outside the game frame was ignored. Off by
+  default, because Unity Spark games can't send these messages yet.
 - **Not yet tested on real hardware:**
   - `install.sh` and the Sway/Chromium session;
   - rotation;

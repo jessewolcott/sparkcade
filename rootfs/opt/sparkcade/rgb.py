@@ -15,7 +15,7 @@ own effect override (for example a steady white marquee).
 
 A lighting profile is {"effect", "color", "brightness", "speed"}. The kiosk uses
 an "active" profile while people play and an "idle" (attract) profile after a
-while without input. For the "music" effect, "speed" is the beat sensitivity.
+while without input. For sound effects, "speed" is the beat sensitivity.
 """
 import colorsys
 import json
@@ -29,11 +29,16 @@ import urllib.request
 from audio import AudioMeter
 from openrgb_sdk import OpenRGBClient
 
-EFFECTS = ["music", "static", "breathe", "colorloop", "rainbow", "blink", "off"]
-ANIMATED = {"music", "breathe", "colorloop", "rainbow", "blink"}
-ROLES = ["marquee", "left", "right", "top", "panel", "underglow", "speakers", "other"]
+SOUND_EFFECTS = ["music", "spectrum", "beatpulse", "beatchase", "ripple", "sparkle", "beatflash", "soundmix"]
+PATTERNS = ["static", "breathe", "colorloop", "rainbow", "comet", "theater", "twinkle", "fire", "spotlight",
+            "blink", "strobe", "off"]
+EFFECTS = SOUND_EFFECTS + PATTERNS
+ANIMATED = set(EFFECTS) - {"static", "off"}
+MIX = ["music", "beatchase", "spectrum", "ripple", "sparkle"]  # "soundmix" rotates through these
+MIX_BEATS = 32
+ROLES = ["marquee", "left", "right", "top", "panel", "underglow", "speakers", "spotlight", "other"]
 OUTPUT_TYPES = ["wled", "openrgb"]
-# Game events: a game can post {source: "sparkcade", v: 1, event, value?, color?} to the wrapper page.
+# Game events (off by default: Unity Spark games can't send these yet): a game can post {source: "sparkcade", v: 1, event, value?, color?} to the wrapper page.
 GAME_EVENTS = ["start", "score", "hit", "power", "level", "over"]
 REACTIONS = ["none", "flash", "pulse", "sweep", "chase", "fade"]
 REACTION_S = {"flash": 0.4, "pulse": 0.45, "sweep": 1.1, "chase": 3.0, "fade": 4.0}
@@ -206,20 +211,113 @@ def render(profile, n, t, audio=None):
         return [_scale(_hsv(t / period), bright)] * n
     if effect == "rainbow":
         return [_scale(_hsv(t / period + i / n), bright) for i in range(n)]
-    if effect == "music":
-        return _render_music(base, bright, n, t, audio or {})
-    return [_scale(base, bright)] * n
+    if effect in SOUND_EFFECTS:
+        return _render_sound(effect, base, bright, n, t, audio or {})
+    return _render_pattern(effect, base, bright, n, t, profile.get("speed", 50) / 100)
 
 
-def _render_music(base, bright, n, t, audio):
-    level = audio.get("level", 0.0)
+def _comet(n, head, tail):
+    """Yield (index, strength) for a comet whose head is at `head`, fading over `tail` LEDs."""
+    for i in range(max(0, math.ceil(head - tail)), min(n, int(head) + 1)):
+        yield i, 1 - (head - i) / tail
+
+
+def _rand(a, b):
+    """Repeatable pseudo-random 0..1, so twinkles need no stored state."""
+    x = (a * 374761393 + b * 668265263) & 0xFFFFFFFF
+    x = ((x ^ (x >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((x ^ (x >> 16)) & 0xFFFF) / 65535
+
+
+def _twinkle(n, t, rate, density):
+    """Per-LED brightness 0..1: random LEDs swell and fade, each on its own phase."""
+    out = []
+    for i in range(n):
+        p = t * rate + _rand(i, 7)
+        out.append(math.sin(math.pi * (p % 1)) ** 2 if _rand(i, int(p)) < density else 0.0)
+    return out
+
+
+def _render_pattern(effect, base, bright, n, t, speed):
+    """Patterns that run on their own clock, without sound."""
+    period = 0.6 + (1 - speed) * 6
+    if effect == "strobe":
+        gap = 1 / (0.5 + 2.5 * speed)  # 0.5 to 3 flashes per second, never faster
+        return [_scale(base, bright if t % gap < 0.08 else 0)] * n
+    if effect == "twinkle":
+        return [_scale(base, bright * (0.06 + 0.94 * k)) for k in _twinkle(n, t, 0.4 + 2 * speed, 0.4)]
+    if effect == "fire":
+        out = []
+        for i in range(n):
+            p = t * (4 + 8 * speed) + _rand(i, 3)
+            a, b, f = _rand(i, int(p)), _rand(i, int(p) + 1), p % 1
+            heat = 0.25 + 0.75 * (a + (b - a) * f)
+            out.append(_scale((255, 130 * heat * heat, 12 * heat), bright * heat))
+        return out
+    if n == 1:  # moving patterns have nowhere to go on a single lamp: breathe instead
+        return [_scale(base, bright * (0.15 + 0.85 * (0.5 - 0.5 * math.cos(2 * math.pi * t / period))))]
+    if effect == "theater":
+        step = int(t * (3 + 12 * speed))
+        return [_scale(base, bright if (i - step) % 4 == 0 else bright * 0.04) for i in range(n)]
+    if effect == "comet":
+        out, tail = [_scale(base, bright * 0.03)] * n, max(3, n * 0.25)
+        for i, k in _comet(n, (t / period % 1) * (n + tail), tail):
+            out[i] = _scale(base, bright * max(0.03, k * k))
+        return out
+    # spotlight: a soft beam sweeping back and forth
+    centre, width = (0.5 - 0.5 * math.cos(2 * math.pi * t / (period * 1.5))) * (n - 1), max(1.5, n * 0.08)
+    return [_mix_white(_scale(base, bright * max(0.03, k)), 0.35 * bright * k * k)
+            for k in (math.exp(-((i - centre) / width) ** 2) for i in range(n))]
+
+
+def _render_sound(effect, base, bright, n, t, audio):
+    """Patterns driven by the game's sound."""
+    level, beats = audio.get("level", 0.0), audio.get("beats", 0)
     since_beat = t - audio.get("last_beat", -10)
-    pulse = math.exp(-since_beat / 0.14) if since_beat >= 0 else 0.0
-    color = _hue_shift(base, audio.get("beats", 0) * 0.07)  # every beat nudges the colour
-    if n == 1:
+    # Full-cabinet flashes use the thinned beat (at most 3 per second).
+    since_flash = t - audio.get("last_flash", audio.get("last_beat", -10))
+    pulse = math.exp(-since_flash / 0.14) if since_flash >= 0 else 0.0
+    if level < 0.02 and since_beat > 4:  # quiet menu or muted: glow gently rather than go dark
+        return [_scale(base, bright * (0.16 - 0.08 * math.cos(t * 1.5)))] * n
+    if effect == "soundmix":
+        effect = MIX[beats // MIX_BEATS % len(MIX)]
+
+    color = _hue_shift(base, beats * 0.07)  # every beat nudges the colour
+    if effect == "beatflash":
+        return [_scale((255, 255, 255), bright * pulse) if pulse > 0.25 else _scale(base, bright * 0.06)] * n
+    if effect == "beatpulse":
+        k = math.exp(-since_flash / 0.25) if since_flash >= 0 else 0.0
+        return [_scale(color, bright * (0.08 + 0.92 * k))] * n
+    if n == 1:  # a single lamp or spotlight: loudness plus a kick on the beat
         k = 0.12 + 0.88 * max(level, pulse)
-        return [_mix_white(_scale(color, bright * k), pulse * 0.35)]
-    # VU meter from the centre of the track outward, flash on the beat.
+        return [_mix_white(_scale(color, bright * k), pulse * 0.35 * bright)]
+    if effect == "spectrum":  # bass in the middle, mids around it, treble at both ends
+        bands = audio.get("bands", [level] * 3)
+        cols = [_scale(_hue_shift(base, h), bright * (0.04 + 0.96 * b * b)) for h, b in zip((0, 0.33, 0.66), bands)]
+        return [cols[min(2, int(abs(i - (n - 1) / 2) / (n / 2) * 3))] for i in range(n)]
+    if effect in ("beatchase", "ripple"):
+        out = [_scale(base, bright * (0.03 + 0.12 * level))] * n
+        for num, at in audio.get("beat_times", [(beats, t - since_beat)]):
+            dt = t - at
+            if not 0 <= dt < 1.2:
+                continue
+            c = _hue_shift(base, num * 0.07)
+            if effect == "beatchase":  # each beat launches a comet along the track
+                tail = max(3, n * 0.15)
+                hits = _comet(n, dt / 1.2 * (n + tail), tail)
+            else:                      # each beat sends a ring out from the middle
+                ring, w, fade = dt / 0.9 * (n / 2), max(1.5, n * 0.05), max(0.0, 1 - dt / 1.2)
+                hits = ((i, fade * math.exp(-((abs(i - (n - 1) / 2) - ring) / w) ** 2)) for i in range(n))
+            for i, k in hits:
+                out[i] = _mix(out[i], _scale(c, bright), k)
+        return out
+    if effect == "sparkle":  # bass glow with treble glitter on top
+        bass, _, treble = audio.get("bands", [level] * 3)
+        glow = _scale(color, bright * (0.05 + 0.45 * bass))
+        white = _scale((255, 255, 255), bright)
+        return [_mix(glow, white, k * treble) for k in _twinkle(n, t, 5, 0.1 + 0.4 * treble)]
+
+    # music: VU meter from the centre of the track outward, flash on the beat.
     reach = min(1.0, level * 1.1 + pulse * 0.25)
     centre = (n - 1) / 2
     out = []
@@ -362,7 +460,7 @@ class LightEngine(threading.Thread):
         with self.lock:
             g, ge = self._game, self.rgb_cfg.get("game_events", {})
             g["last"], g["count"] = dict(m, at=now), g["count"] + 1
-            if not ge.get("enabled", True):
+            if not ge.get("enabled", False):
                 return
             if m["color"] and ge.get("follow_color", True) and m["color"] != g["color"]:
                 g["prev"], g["color"], g["at"] = (self._game_color(now) or self.profile.get("color") or m["color"]), m["color"], now
@@ -380,7 +478,7 @@ class LightEngine(threading.Thread):
 
     def live(self):
         snap = self.audio.snapshot()
-        return {"level": round(snap["level"], 3), "beats": snap["beats"], "running": snap["running"],
+        return {"level": round(snap["level"], 3), "bands": [round(b, 3) for b in snap["bands"]], "beats": snap["beats"], "running": snap["running"],
                 "audio_error": snap["error"], "status": self.status, "error": self.error,
                 "outputs": self.outputs_status, "preview": self.preview,
                 "game": {"count": self._game["count"], "color": self._game["color"],
@@ -393,9 +491,9 @@ class LightEngine(threading.Thread):
         with self.lock:
             cfg, prof, version = self.rgb_cfg, self.profile, self.version
             ge = cfg.get("game_events", {})
-            if not ge.get("enabled", True):
+            if not ge.get("enabled", False):
                 self._fx.clear()
-            game_color = self._game_color(now) if ge.get("enabled", True) and ge.get("follow_color", True) else None
+            game_color = self._game_color(now) if ge.get("enabled", False) and ge.get("follow_color", True) else None
             if game_color and prof.get("color"):
                 prof = dict(prof, color=game_color)
             self._fx = {k: f for k, f in self._fx.items() if now - f["t"] <= REACTION_S[k]}
@@ -408,9 +506,9 @@ class LightEngine(threading.Thread):
             outputs = [o for o in cfg.get("outputs", []) if o.get("enabled", True)]
             effects = {self._profile_for(o, prof).get("effect") for o in outputs}
 
-            if "music" in effects:
-                music_prof = prof if prof.get("effect") == "music" else next(
-                    self._profile_for(o, prof) for o in outputs if self._profile_for(o, prof)["effect"] == "music")
+            if effects & set(SOUND_EFFECTS):
+                music_prof = prof if prof.get("effect") in SOUND_EFFECTS else next(
+                    p for p in (self._profile_for(o, prof) for o in outputs) if p["effect"] in SOUND_EFFECTS)
                 self.audio.set_sensitivity(music_prof.get("speed", 50))
                 self.audio.ensure_running()
             else:
@@ -432,10 +530,15 @@ class LightEngine(threading.Thread):
     def _draw(self, outputs, prof, fx=None):
         now = time.time()
         snap = self.audio.snapshot()
-        snap = dict(snap, last_beat=snap["last_beat"] - time.monotonic() + now)
+        to_wall = now - time.monotonic()  # the analyzer uses the monotonic clock
+        snap = dict(snap, last_beat=snap["last_beat"] + to_wall, last_flash=snap["last_flash"] + to_wall,
+                    beat_times=[(num, at + to_wall) for num, at in snap["beat_times"]])
         sinks = self._resolve(outputs)
 
-        show = [s for s in sinks if s.n and not s.output.get("override")]
+        # Spotlights are lamps, not strips: each shows one colour and stays out of the track.
+        def is_spot(s):
+            return s.output.get("role") == "spotlight"
+        show = [s for s in sinks if s.n and not s.output.get("override") and not is_spot(s)]
         frame = render(prof, sum(s.n for s in show), now, snap)
         if fx:
             base = hex_rgb(prof.get("color", "#ffffff"))
@@ -446,7 +549,9 @@ class LightEngine(threading.Thread):
             frames[s] = frame[pos:pos + s.n]
             pos += s.n
         for s in sinks:
-            if s.n and s.output.get("override"):
+            if s.n and is_spot(s):
+                frames[s] = render(self._profile_for(s.output, prof), 1, now, snap) * s.n
+            elif s.n and s.output.get("override"):
                 frames[s] = render(self._profile_for(s.output, prof), s.n, now, snap)
 
         preview, status = {}, []

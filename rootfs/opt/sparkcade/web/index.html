@@ -82,6 +82,8 @@
   .out .row select { width: auto; min-width: 150px; }
   .out .row button { padding: 10px 14px; min-height: 48px; }
   button:disabled { opacity: .35; }
+  .bands { display: grid; grid-template-columns: auto 1fr auto 1fr auto 1fr; gap: 8px 10px; align-items: center; margin-top: 12px; color: var(--dim); font-size: 14px; }
+  summary { cursor: pointer; color: var(--dim); padding: 8px 0; }
   .ge { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
   .ge > div:first-child { flex: 1 1 150px; } .ge b { display: block; } .ge small { color: var(--dim); }
   .ge select { width: auto; min-width: 150px; }
@@ -179,17 +181,9 @@
           <div class="beat" id="beatDot"></div>
           <div class="meter grow"><i id="levelBar"></i></div>
         </div>
-        <div class="msg" id="soundMsg">Choose the <b>music</b> effect to light up to the game's sound and beat. In music mode, the speed slider sets beat sensitivity.</div>
-      </div>
-      <div class="card">
-        <h2>Game events</h2>
-        <p class="hint">Games that send SparkCade lighting messages can flash the lights on hits, wins and big moments, and set the show colour. Games that don't send them are unaffected.</p>
-        <div class="row">
-          <button id="geOn" data-act="geToggle" data-v="enabled">React to game events</button>
-          <button id="geColor" data-act="geToggle" data-v="follow_color">Use the game's colours</button>
-        </div>
-        <div id="geRows"></div>
-        <div class="msg" id="geLast">No game events yet.</div>
+        <div class="bands"><span>Bass</span><div class="meter"><i></i></div><span>Mids</span><div class="meter"><i></i></div><span>Treble</span><div class="meter"><i></i></div></div>
+        <p class="hint" style="margin:12px 0 0">Pick any <b>sound-reactive</b> effect below and the lights follow whatever the game plays. The speed slider sets how easily beats trigger.</p>
+        <div class="msg" id="soundMsg"></div>
       </div>
       <div class="card">
         <h2>Show</h2>
@@ -200,6 +194,16 @@
         <div class="card" data-prof="active"><h2>While playing</h2></div>
         <div class="card" data-prof="idle"><h2>Idle / attract</h2></div>
       </div>
+      <details class="card">
+        <summary>Game events (experimental, not supported by Unity Spark yet)</summary>
+        <p class="hint">Ready for when games can send lighting messages themselves. Leave this off until then; sound-reactive effects work with every game.</p>
+        <div class="row">
+          <button id="geOn" data-act="geToggle" data-v="enabled">React to game events</button>
+          <button id="geColor" data-act="geToggle" data-v="follow_color">Use the game's colours</button>
+        </div>
+        <div id="geRows"></div>
+        <div class="msg" id="geLast">No game events yet.</div>
+      </details>
       <div class="row">
         <button class="pri" data-act="saveRgb">Save lighting</button>
         <button data-act="testRgb" data-v="0">Preview playing</button>
@@ -267,7 +271,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const game = $("#game");
-let token = null, cfg = null, effects = [];
+let token = null, cfg = null, effects = [], soundEffects = [];
 
 /* ------------------------------------------------------------------ game */
 async function loadGame() {
@@ -363,8 +367,14 @@ $("#pinPad").addEventListener("click", async e => {
 const TABS = $$(".sec").map(s => s.dataset.tab);
 $("#tabs").innerHTML = TABS.map(t => `<button class="tab" data-tab="${t}">${t}</button>`).join("");
 $("#tabs").addEventListener("click", e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
-const EFFECT_LABELS = { music: "music (sound-reactive)", static: "static colour", breathe: "breathe",
-  colorloop: "colour loop", rainbow: "rainbow wave", blink: "blink", off: "off" };
+const EFFECT_LABELS = { music: "VU meter", spectrum: "Spectrum (bass, mids, treble)", beatpulse: "Beat pulse", beatchase: "Beat chase",
+  ripple: "Beat ripple", sparkle: "Bass glow and treble sparkle", beatflash: "Beat flash (white)", soundmix: "Sound mix (changes every 32 beats)",
+  static: "Static colour", breathe: "Breathe", colorloop: "Colour loop", rainbow: "Rainbow wave", comet: "Comet", theater: "Theatre chase",
+  twinkle: "Twinkle", fire: "Fire", spotlight: "Spotlight sweep", blink: "Blink", strobe: "Strobe", off: "Off" };
+function effectOptions(selected, prefix = "") {
+  const opts = list => list.map(x => `<option value="${x}" ${x === selected ? "selected" : ""}>${prefix}${EFFECT_LABELS[x] || x}</option>`).join("");
+  return `<optgroup label="Sound-reactive">${opts(soundEffects)}</optgroup><optgroup label="Patterns">${opts(effects.filter(x => !soundEffects.includes(x)))}</optgroup>`;
+}
 const GE_LABELS = { start: ["Start", "a round or song begins"], score: ["Score", "points earned"], hit: ["Hit / miss", "damage or a miss"],
   power: ["Power", "power-up or big combo"], level: ["Win", "level or song cleared"], over: ["Game over", "back to attract"] };
 const FX_LABELS = { none: "Nothing", flash: "Flash", pulse: "Pulse", sweep: "Rainbow sweep", chase: "Chase", fade: "Slow fade" };
@@ -389,7 +399,7 @@ $("#geRows").addEventListener("change", e => {
   drawGe();
 });
 const ROLE_LABELS = { marquee: "Marquee", left: "Left side", right: "Right side", top: "Top", panel: "Control panel",
-  underglow: "Underglow", speakers: "Speakers", other: "Other" };
+  underglow: "Underglow", speakers: "Speakers", spotlight: "Spotlight", other: "Other" };
 let liveTimer = null, lastBeats = 0, liveOutputs = [], liveKey = "", layout = [], roles = [], layoutDirty = false;
 function pollLive(on) {
   clearInterval(liveTimer); liveTimer = null;
@@ -399,11 +409,12 @@ function pollLive(on) {
     try {
       const a = await api("/api/lights/live");
       $("#levelBar").style.width = Math.round(a.level * 100) + "%";
+      $$(".bands i").forEach((el, i) => { el.style.width = Math.round(a.bands[i] * 100) + "%"; });
       if (a.beats !== lastBeats) { lastBeats = a.beats; const d = $("#beatDot"); d.classList.add("on"); setTimeout(() => d.classList.remove("on"), 90); }
       msg("#rgbStatus", a.status || "", a.error ? "err" : "ok");
       $("#soundMsg").textContent = a.audio_error ? "Sound capture problem: " + a.audio_error
         : a.running ? "Listening to the game's audio."
-        : "Sound capture is off. It starts when a light output uses the music effect.";
+        : "Sound capture is off. It starts when a light output uses a sound-reactive effect.";
       for (const seg of $$("#track .seg")) {
         const c = a.preview[seg.dataset.id] || [];
         seg.style.background = c.length > 1 ? `linear-gradient(90deg, ${c.join(",")})` : (c[0] || "#0b0d14");
@@ -435,7 +446,7 @@ function closeOps(fromServer) {
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function render(state) {
-  cfg = state.config; effects = state.rgb_effects; roles = state.rgb_roles;
+  cfg = state.config; effects = state.rgb_effects; soundEffects = state.rgb_sound_effects; roles = state.rgb_roles;
   // games
   $("#games").innerHTML = cfg.games.map(g => `
     <div class="game ${g.id === cfg.game.id ? "cur" : ""}">
@@ -461,7 +472,7 @@ function render(state) {
     const p = cfg.rgb[card.dataset.prof];
     card.innerHTML = card.firstElementChild.outerHTML + `
       <label class="f">Effect</label>
-      <select data-k="effect">${effects.map(x => `<option value="${x}" ${x === p.effect ? "selected" : ""}>${EFFECT_LABELS[x] || x}</option>`).join("")}</select>
+      <select data-k="effect">${effectOptions(p.effect)}</select>
       <label class="f">Colour</label><input type="color" data-k="color" value="${p.color}">
       <label class="f">Brightness</label><input type="range" data-k="brightness" min="0" max="100" value="${p.brightness}">
       <label class="f">Speed / beat sensitivity</label><input type="range" data-k="speed" min="0" max="100" value="${p.speed}">`;
@@ -494,8 +505,7 @@ function drawLayout() {
         <div class="t"><div>${esc(ROLE_LABELS[o.role] || o.role)} · ${esc(what)}</div><small>${esc(info)}</small></div></div>
       <div class="row">
         <select data-f="role" aria-label="Position">${roles.map(r => `<option value="${r}" ${r === o.role ? "selected" : ""}>${ROLE_LABELS[r] || r}</option>`).join("")}</select>
-        <select data-f="override" aria-label="Effect"><option value="">Follow the show</option>${effects.map(x =>
-          `<option value="${x}" ${ov && ov.effect === x ? "selected" : ""}>Own effect: ${EFFECT_LABELS[x] || x}</option>`).join("")}</select>
+        <select data-f="override" aria-label="Effect"><option value="">Follow the show</option>${effectOptions(ov && ov.effect, "Own effect: ")}</select>
         ${ov ? `<input type="color" data-f="ocolor" value="${esc(ov.color || "#ffffff")}" aria-label="Override colour">` : ""}
         <button data-f="reverse" class="${o.reverse ? "sel" : ""}">⇄ Reverse</button>
         <button data-f="enabled">${o.enabled ? "Turn off" : "Turn on"}</button>

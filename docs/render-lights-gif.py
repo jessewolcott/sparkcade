@@ -1,13 +1,15 @@
-"""Render docs/lights.gif: SparkCade's real light engine reacting to a scripted LỘN XỘN session.
+"""Render docs/lights.gif: SparkCade's real light engine playing its sound effects and patterns.
 
-The colours come from rgb.LightEngine itself (layout, music effect, game-event reactions). Only the
-clock, the audio meter and the game are simulated. Needs Pillow and numpy:
+A synthesized drum track goes through the real audio.Analyzer and rgb.LightEngine; only the clock and
+the cabinet drawing are simulated. Needs Pillow and numpy:
 
     python3 -m venv /tmp/gifenv && /tmp/gifenv/bin/pip install Pillow numpy
     /tmp/gifenv/bin/python docs/render-lights-gif.py
 """
+import array
 import math
 import os
+import random
 import sys
 import types
 
@@ -16,11 +18,13 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "rootfs", "opt", "sparkcade"))
+import audio  # noqa: E402
 import rgb  # noqa: E402
 
 FPS, W, H = 15, 720, 400
 OUT_W, COLORS = 600, 255
-BPM_GAP = 60 / 125
+BPM = 125
+SCENE_S = 2.4
 
 
 # ------------------------------------------------------------ simulated world
@@ -31,66 +35,56 @@ class Clock:
 rgb.time = types.SimpleNamespace(time=lambda: Clock.t, monotonic=lambda: Clock.t)
 
 
-class FakeAudio:
-    """Kick drum at 125 BPM while a song plays."""
-    song = None
+# (effect, colour, panel text). Sound effects first, then patterns that need no sound.
+SCENES = [
+    ("music", "#00e5ff", "VU meter"), ("spectrum", "#ff2a3a", "bass / mids / treble"),
+    ("beatchase", "#00e5ff", "a comet per beat"), ("ripple", "#ff2bd6", "a ring per beat"),
+    ("sparkle", "#7a3cff", "bass glow, treble glitter"), ("beatpulse", "#00e5ff", "pulse on the beat"),
+    ("spotlight", "#ffd070", "sweeping beam"), ("comet", "#39ff88", "running comet"), ("fire", "#ff6a00", "flicker"),
+]
+DURATION = SCENE_S * len(SCENES)
+
+
+def synth(seconds):
+    """Kick on the beat, hi-hat on the off-beat, and a melody."""
+    rnd, beat, pcm = random.Random(1), 60 / BPM, array.array("h")
+    for i in range(int(seconds * audio.RATE)):
+        t = i / audio.RATE
+        tb, th = t % beat, (t + beat / 2) % beat
+        x = 0.75 * math.sin(2 * math.pi * 55 * tb) * math.exp(-tb * 18)
+        x += 0.35 * (rnd.random() * 2 - 1) * math.exp(-th * 30)
+        x += 0.14 * math.sin(2 * math.pi * 440 * 2 ** (int(t / beat * 2) % 5 * 2 / 12) * t) * math.exp(-(t % (beat / 2)) * 6)
+        pcm.append(int(max(-1, min(1, x)) * 30000))
+    return pcm
+
+
+class SongMeter:
+    """Feeds the song through the real analyzer up to the current frame."""
+    LEAD = 2.0  # seconds of music before the first frame, so the analyzer has settled
+
+    def __init__(self):
+        self.analyzer, self.pcm, self.pos = audio.Analyzer(), synth(DURATION + self.LEAD + 1), 0
 
     def snapshot(self):
-        t = Clock.t
-        if self.song is None or t < self.song[0] or t > self.song[1]:
-            return {"level": 0.0, "beats": 0, "last_beat": -10, "running": True, "error": None}
-        n = int((t - self.song[0]) / BPM_GAP)
-        last = self.song[0] + n * BPM_GAP
-        level = 0.3 + 0.5 * math.exp(-(t - last) / 0.22) + 0.05 * math.sin(t * 7.3)
-        return {"level": level, "beats": n, "last_beat": last, "running": True, "error": None}
-
-    def set_sensitivity(self, *_):
-        pass
-
-    ensure_running = stop = set_sensitivity
+        a = self.analyzer
+        while self.pos / audio.RATE - self.LEAD < Clock.t:
+            a.feed(self.pcm[self.pos:self.pos + audio.CHUNK], self.pos / audio.RATE - self.LEAD)
+            self.pos += audio.CHUNK
+        return {"level": a.level, "bands": list(a.bands), "last_beat": a.last_beat, "last_flash": a.last_flash,
+                "beats": a.beats, "beat_times": list(a.beat_times), "running": True, "error": None}
 
 
 # Cabinet layout: one track looping left side (up) -> marquee -> right side (down) -> underglow.
-SIZES = {"left": 22, "marquee": 34, "right": 22, "underglow": 30}
-CFG = {
-    "outputs": [{"id": k, "type": "openrgb", "target": k, "role": k if k != "left" else "left",
-                 "reverse": False, "enabled": True, "override": None} for k in SIZES],
-    "game_events": {"enabled": True, "follow_color": True, "reactions": {
-        "start": {"fx": "none", "color": ""}, "score": {"fx": "pulse", "color": ""},
-        "hit": {"fx": "flash", "color": "#ff2a3a"}, "power": {"fx": "sweep", "color": ""},
-        "level": {"fx": "chase", "color": ""}, "over": {"fx": "fade", "color": "#003a40"}}},
-}
-IDLE = {"effect": "rainbow", "color": "#ff00aa", "brightness": 70, "speed": 40}
-ACTIVE = {"effect": "music", "color": "#00e5ff", "brightness": 90, "speed": 50}
+SIZES = {"left": 22, "marquee": 34, "right": 22, "underglow": 30, "spot": 2}
+CFG = {"outputs": [{"id": k, "type": "openrgb", "target": k, "role": "spotlight" if k == "spot" else k,
+                    "reverse": False, "enabled": True, "override": None} for k in SIZES]}
+
 
 engine = rgb.LightEngine()
-engine.audio = FakeAudio()
-engine.set(CFG, IDLE)
+engine.audio = SongMeter()
 latest = {}
 engine._resolve = lambda outs: [rgb._Sink(o, o["id"], SIZES[o["id"]],
                                           lambda c, k=o["id"]: latest.__setitem__(k, c)) for o in outs]
-
-# (time, message or profile switch, caption, panel row)
-START, END = 2.0, 11.6
-SCRIPT = [(0.0, None, ("attract", "no game events: idle rainbow"), 0)]
-SCRIPT.append((START, {"event": "start", "color": "#ff2bd6"}, ("song starts", '{event:"start", color:"#ff2bd6"}'), 1))
-for i, t in enumerate([START + BPM_GAP * k for k in range(1, 6)]):
-    SCRIPT.append((t, {"event": "score", "value": 250 * (i + 1)}, (f"score +{250 * (i + 1)}", f'{{event:"score", value:{250 * (i + 1)}}}'), 2))
-SCRIPT += [
-    (5.2, {"event": "hit"}, ("miss!", '{event:"hit"}'), 3),
-    (5.75, {"event": "score", "value": 300}, ("score +300", '{event:"score", value:300}'), 2),
-    (6.3, {"event": "hit"}, ("miss!", '{event:"hit"}'), 3),
-    (7.0, {"event": "power", "value": 100}, ("PEAK ×100", '{event:"power", value:100}'), 4),
-    (8.5, {"event": "level", "value": 1009670}, ("song cleared", '{event:"level", value:1009670}'), 5),
-    (END, {"event": "over"}, ("game over", '{event:"over"}'), 6),
-    (END + 0.1, {"event": "color", "color": "#00e5ff"}, None, None),
-    (15.6, "idle", ("attract", "back to the idle rainbow"), 0),
-]
-DURATION = 17.2
-engine.audio.song = (START, END)
-
-ROWS = [("attract", "rainbow wave"), ("start", "fade to the song colour"), ("score", "pulse"),
-        ("hit", "red flash"), ("power", "rainbow sweep"), ("level", "chase"), ("over", "slow fade")]
 
 
 # ------------------------------------------------------------ drawing
@@ -131,16 +125,16 @@ def base_image():
     d.line((CX0 + 35, CY0 + 250, CX0 + 35, CY0 + 236), fill=(120, 124, 150), width=4)
     # Right panel
     px = 392
-    d.text((px, 30), "Game events → lights", font=F_TITLE, fill=TXT)
-    d.text((px, 60), "LỘN XỘN posts an event, SparkCade's engine reacts", font=F_SMALL, fill=DIM)
-    d.text((px, H - 26), "Real engine output · simulated game and audio", font=F_SMALL, fill=DIM)
+    d.text((px, 22), "Lights that follow the sound", font=F_TITLE, fill=TXT)
+    d.text((px, 52), "Works with any game: SparkCade listens to the audio", font=F_SMALL, fill=DIM)
+    d.text((px, H - 26), "Real engine output · synthesized music", font=F_SMALL, fill=DIM)
     return im
 
 
 BASE = base_image()
 
 
-def draw_frame(t, colors, caption, row):
+def draw_frame(colors, row):
     im = BASE.copy()
     # LED glow: LEDs on a black layer, blurred, added on top.
     glow = Image.new("RGB", (W, H), (0, 0, 0))
@@ -149,6 +143,9 @@ def draw_frame(t, colors, caption, row):
         for (x, y), c in zip(pts, colors.get(k, [])):
             r = 9 if k != "underglow" else 12
             g.ellipse((x - r, y - r, x + r, y + r), fill=c)
+    lamp = colors.get("spot", [(0, 0, 0)])[0]
+    for x, lean in ((CX0 - 44, -14), (CX1 + 44, 14)):
+        g.polygon([(x - 7, 42), (x + 7, 42), (x + lean + 22, 240), (x + lean - 22, 240)], fill=tuple(int(v * 0.3) for v in lamp))
     # Marquee panel is backlit by its strip; the floor by the underglow.
     mq = colors.get("marquee", [(0, 0, 0)])
     avg = tuple(int(sum(c[i] for c in mq) / len(mq)) for i in range(3))
@@ -165,39 +162,39 @@ def draw_frame(t, colors, caption, row):
             core = tuple(min(255, int(v * 0.6 + 100 * (max(c) > 30))) for v in c)
             d.ellipse((x - 3, y - 3, x + 3, y + 3), fill=core)
     d.text(((CX0 + CX1) / 2, CY0 + 30), "LỘN XỘN", font=font(20), fill=(255, 255, 255), anchor="mm")
-    # Screen: what the game just sent.
-    title, msg = caption
-    d.text(((CX0 + CX1) / 2, CY0 + 130), title, font=F_SCREEN, fill=TXT, anchor="mm")
-    d.text(((CX0 + CX1) / 2, CY0 + 168), msg, font=F_MONO, fill=CYAN, anchor="mm")
+    # Spotlights: two lamps above the cabinet.
+    lamp = colors.get("spot", [(0, 0, 0)])[0]
+    for x in (CX0 - 44, CX1 + 44):
+        d.rounded_rectangle((x - 10, 22, x + 10, 40), 4, fill=(60, 64, 84))
+        d.ellipse((x - 8, 34, x + 8, 46), fill=lamp)
+    # Screen: what the analyzer hears.
+    mid, snap = (CX0 + CX1) / 2, engine.audio.snapshot()
+    d.text((mid, CY0 + 92), "♪ game audio", font=F_ROW2, fill=DIM, anchor="mm")
+    for i, (name, v) in enumerate(zip(("bass", "mids", "treble"), snap["bands"])):
+        x = mid - 52 + i * 52
+        d.rectangle((x - 14, CY0 + 190 - 80 * v, x + 14, CY0 + 190), fill=(CYAN, (122, 60, 255), (255, 43, 214))[i])
+        d.text((x, CY0 + 203), name, font=F_SMALL, fill=DIM, anchor="mm")
     # Panel rows.
-    px, y0 = 392, 92
-    for i, (ev, fx) in enumerate(ROWS):
-        y = y0 + i * 38
-        on = i == row
-        d.rounded_rectangle((px, y, W - 24, y + 32), 8, fill=(28, 34, 52) if on else PANEL, outline=CYAN if on else LINE)
-        d.text((px + 12, y + 16), ev, font=F_ROW, fill=CYAN if on else TXT, anchor="lm")
-        d.text((px + 92, y + 16), "→ " + fx, font=F_ROW2, fill=TXT if on else DIM, anchor="lm")
+    px, y0 = 392, 78
+    for i, (effect, _, text) in enumerate(SCENES):
+        y, on = y0 + i * 32, i == row
+        d.rounded_rectangle((px, y, W - 24, y + 28), 8, fill=(28, 34, 52) if on else PANEL, outline=CYAN if on else LINE)
+        d.text((px + 12, y + 14), effect, font=F_ROW, fill=CYAN if on else TXT, anchor="lm")
+        d.text((px + 116, y + 14), text, font=F_ROW2, fill=TXT if on else DIM, anchor="lm")
     return im
 
 
 # ------------------------------------------------------------ run
-frames, script = [], list(SCRIPT)
-caption, row = None, 0
+frames, row = [], None
 for f in range(int(DURATION * FPS)):
-    Clock.t = t = f / FPS
-    while script and script[0][0] <= t + 1e-9:
-        _, what, cap, r = script.pop(0)
-        if what == "idle":
-            engine.set(CFG, IDLE)
-        elif isinstance(what, dict):
-            if what["event"] == "start":
-                engine.set(CFG, ACTIVE)  # the daemon switches to the playing profile on activity
-            engine.game_event(rgb.validate_event(what))
-        if cap:
-            caption, row = cap, r
-    cfg, prof, fx, _, _ = engine.frame_inputs(t)
-    engine._draw([o for o in cfg["outputs"] if o["enabled"]], prof, fx)
-    frames.append(draw_frame(t, latest, caption, row))
+    Clock.t = f / FPS
+    scene = min(len(SCENES) - 1, int(Clock.t / SCENE_S))
+    if scene != row:
+        row = scene
+        engine.set(CFG, {"effect": SCENES[row][0], "color": SCENES[row][1], "brightness": 90, "speed": 75})
+    cfg, prof, fx, _, _ = engine.frame_inputs(Clock.t)
+    engine._draw(cfg["outputs"], prof, fx)
+    frames.append(draw_frame(latest, row))
 
 out = os.path.join(ROOT, "docs", "lights.gif")
 small = [im.resize((OUT_W, OUT_W * H // W), Image.LANCZOS) for im in frames]

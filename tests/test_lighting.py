@@ -234,7 +234,55 @@ class AnalyzerTest(unittest.TestCase):
         self.assertEqual((a.beats, round(levels[-1], 3)), (0, 0.0))
 
 
+    def test_bands_separate_bass_from_treble(self):
+        def tone(hz):
+            return array.array("h", [int(8000 * math.sin(2 * math.pi * hz * i / audio.RATE)) for i in range(audio.RATE)])
+        low, _ = run_analyzer(tone(60))
+        high, _ = run_analyzer(tone(4500))
+        self.assertGreater(low.bands[0], 0.8)
+        self.assertLess(low.bands[2], 0.5)
+        self.assertGreater(high.bands[2], 0.8)
+        self.assertLess(high.bands[0], 0.5)
+
+    def test_flashes_stay_under_three_per_second(self):
+        a, flashes, pcm = audio.Analyzer(), set(), synth(10, bpm=300)
+        for i in range(0, len(pcm), audio.CHUNK):
+            a.feed(pcm[i:i + audio.CHUNK], 1 + i / audio.RATE)
+            flashes.add(a.last_flash)
+        flashes = sorted(flashes - {0.0})
+        self.assertGreater(a.beats, 35)  # the music really is faster than the cap
+        self.assertTrue(all(y - x >= 0.34 for x, y in zip(flashes, flashes[1:])))
+
+    def test_meter_reads_silent_when_samples_stop(self):
+        m = audio.AudioMeter()
+        m.analyzer.level, m.analyzer.fed_at = 0.9, time.monotonic() - 2
+        self.assertEqual(m.snapshot()["level"], 0.0)
+
+
 class RenderTest(unittest.TestCase):
+    PROF = {"color": "#ff0000", "brightness": 100, "speed": 100}
+
+    def test_strobe_never_exceeds_three_flashes_per_second(self):
+        on = [rgb.render({**self.PROF, "effect": "strobe"}, 1, i / 200, {})[0] != (0, 0, 0) for i in range(2000)]
+        self.assertLessEqual(sum(b and not a for a, b in zip(on, on[1:])), 30)  # 10 seconds
+
+    def test_spectrum_bands_light_their_own_zones(self):
+        px = rgb.render({**self.PROF, "effect": "spectrum"}, 60, 10, {"level": 0.8, "bands": [1, 0, 0], "last_beat": 9})
+        self.assertGreater(sum(px[30]), 5 * sum(px[0]))
+
+    def test_beat_chase_travels(self):
+        def head(dt):
+            px = rgb.render({**self.PROF, "effect": "beatchase"}, 60, 10 + dt,
+                            {"level": 0.5, "last_beat": 10, "beats": 1, "beat_times": [(1, 10)]})
+            return max(range(60), key=lambda i: sum(px[i]))
+        self.assertLess(head(0.2), head(0.5))
+        self.assertLess(head(0.5), head(0.9))
+
+    def test_quiet_menu_keeps_a_glow(self):
+        for eff in rgb.SOUND_EFFECTS:
+            px = rgb.render({**self.PROF, "effect": eff}, 10, 100, {"level": 0, "last_beat": 10, "beats": 40})
+            self.assertTrue(all(0 < sum(p) < 150 for p in px), eff)
+
     def test_all_effects_render(self):
         for eff in rgb.EFFECTS:
             for n in (1, 3, 60):
@@ -355,6 +403,14 @@ class LayoutDrawTest(unittest.TestCase):
         dim = dict(RAINBOW, brightness=50)
         got, _ = self.draw([4], [out("m", "wled", "h", override={"effect": "static", "color": "#ffffff"})], dim)
         self.assertEqual(got["m"][0], (128, 128, 128))
+
+
+    def test_spotlight_is_one_lamp_outside_the_track(self):
+        outs = [out("a", "wled", "h1"), out("s", "wled", "h2", role="spotlight"), out("c", "wled", "h3")]
+        got, _ = self.draw([25, 12, 25], outs)
+        self.assertEqual(len(got["s"]), 12)
+        self.assertEqual(len(set(got["s"])), 1)
+        self.assert_continuous(got["a"] + got["c"], 50)
 
 
 class LayoutConfigTest(unittest.TestCase):
