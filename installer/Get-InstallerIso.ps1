@@ -72,4 +72,4 @@ $size = '{0:N0} MB' -f ((Get-Item $iso).Length / 1MB)
 Write-Host ""
 Write-Host "Ready: $iso ($size)" -ForegroundColor Green
 Write-Host "Next: write it to a USB stick with Rufus (choose 'DD Image' mode) or balenaEtcher,"
-Write-Host "plug the stick and Ethernet into the mini PC, and boot from USB."
+Write-Host "plug the stick into the mini PC (no network needed), and boot from USB."
