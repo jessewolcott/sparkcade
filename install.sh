@@ -18,7 +18,7 @@ CHROOT=0
 BASE_PKGS="sway swaybg chromium python3 python3-evdev curl ca-certificates
   pipewire pipewire-pulse wireplumber dbus-user-session pulseaudio-utils
   libgl1-mesa-dri mesa-vulkan-drivers fonts-noto-core fonts-noto-color-emoji
-  polkitd sudo iproute2 xkb-data"
+  polkitd sudo iproute2 xkb-data systemd-timesyncd"
 # Mini PC graphics (Intel/AMD), video decode and common Wi-Fi/Ethernet firmware.
 # Package names vary between Debian releases, so each one is optional.
 AMD64_PKGS="firmware-misc-nonfree firmware-intel-graphics firmware-amd-graphics

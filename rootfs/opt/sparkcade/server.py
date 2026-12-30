@@ -224,7 +224,11 @@ class Ops:
 def sway(*cmd):
     if not shutil.which("swaymsg") or not os.environ.get("SWAYSOCK"):
         return False
-    return subprocess.run(["swaymsg", *cmd], capture_output=True, timeout=5).returncode == 0
+    try:
+        return subprocess.run(["swaymsg", *cmd], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"swaymsg {' '.join(cmd)} failed: {e}")
+        return False
 
 
 def apply_display(cfg):
@@ -237,9 +241,12 @@ def apply_display(cfg):
 def apply_volume(cfg):
     vol = max(0, min(100, int(cfg["sound"]["volume"]))) / 100
     if shutil.which("wpctl"):
-        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol:.2f}"],
-                       capture_output=True, timeout=5)
-        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True, timeout=5)
+        try:
+            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol:.2f}"],
+                           capture_output=True, timeout=5)
+            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"setting the volume failed: {e}")
 
 
 def power(action):
@@ -284,7 +291,7 @@ class InputWatcher(threading.Thread):
                 dev = fds[fd]
                 try:
                     for ev in dev.read():
-                        self._handle(evdev, ev)
+                        self._on_event(evdev, ev)
                 except OSError:
                     self.devices.pop(dev.path, None)
             self._check_hold()
@@ -302,7 +309,9 @@ class InputWatcher(threading.Thread):
         name = self.cfg.get()["operator"].get("key", "KEY_F9")
         return evdev.ecodes.ecodes.get(name)
 
-    def _handle(self, evdev, ev):
+    # Not "_handle": threading.Thread (Python 3.13+) keeps its own self._handle, which
+    # would hide a method of that name and kill this thread on the first key press.
+    def _on_event(self, evdev, ev):
         if ev.type in (evdev.ecodes.EV_KEY, evdev.ecodes.EV_ABS, evdev.ecodes.EV_REL):
             self.activity.touch()
         if ev.type != evdev.ecodes.EV_KEY or ev.code != self._key_code(evdev):
@@ -642,15 +651,19 @@ def main():
 
     app = App()
     Handler.app = app
-    c = app.cfg.get()
-    apply_display(c)
-    apply_volume(c)
-    app.activity.start()
-    InputWatcher(app.cfg, app.ops, app.activity).start()
-
+    # Listen first, so the kiosk page loads even if a setup step below is slow or fails.
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     srv.daemon_threads = True
-    print(f"SparkCade listening on http://127.0.0.1:{args.port}")
+    print(f"SparkCade listening on http://127.0.0.1:{args.port}", flush=True)
+
+    c = app.cfg.get()
+    for step in (apply_display, apply_volume):
+        try:
+            step(c)
+        except Exception as e:  # noqa: BLE001  never let display/audio setup stop the kiosk
+            print(f"{step.__name__} failed: {e!r}", flush=True)
+    app.activity.start()
+    InputWatcher(app.cfg, app.ops, app.activity).start()
     srv.serve_forever()
 
 

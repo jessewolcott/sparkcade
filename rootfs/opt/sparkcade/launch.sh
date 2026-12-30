@@ -7,14 +7,15 @@ mkdir -p "$PROFILE"
 
 # Daemon (restarted if it dies).
 ( while true; do
-    python3 /opt/sparkcade/server.py >>"$STATE/server.log" 2>&1
+    PYTHONUNBUFFERED=1 python3 /opt/sparkcade/server.py >>"$STATE/server.log" 2>&1
+    echo "[launch.sh $(date '+%F %T')] server.py exited ($?), restarting" >>"$STATE/server.log"
     sleep 2
   done ) &
 
-# Wait for the daemon to answer before showing anything.
-for _ in $(seq 1 50); do
-  curl -fs -o /dev/null http://127.0.0.1:8080/api/state && break
-  sleep 0.2
+# Wait for the daemon to answer before showing anything (Chromium would otherwise
+# show "refused to connect" and stay there). The screen stays black meanwhile.
+until curl -fs -o /dev/null http://127.0.0.1:8080/api/state; do
+  sleep 0.5
 done
 
 CHROMIUM=$(command -v chromium || command -v chromium-browser)
