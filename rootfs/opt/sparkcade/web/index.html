@@ -48,7 +48,7 @@
   button.pri { background: var(--accent); color: #001318; border-color: var(--accent); }
   button.danger { border-color: var(--danger); color: var(--danger); }
   button.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-  input[type=text], input[type=number], select { font: inherit; color: var(--text); background: #0b0d14;
+  input[type=text], input[type=password], input[type=number], select { font: inherit; color: var(--text); background: #0b0d14;
     border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-height: 52px; width: 100%; }
   input:focus, select:focus { outline: 2px solid var(--accent); }
   input[type=range] { width: 100%; height: 40px; accent-color: var(--accent); }
@@ -91,6 +91,21 @@
   .ge button { padding: 10px 14px; min-height: 48px; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .orient { grid-template-columns: repeat(2, 1fr); } }
+
+  /* network */
+  .net-sum { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pill.warn { background: #ffb020; color: #261800; } .pill.bad { background: var(--danger); color: #2a0006; }
+  .pill.dim { background: var(--line); color: var(--text); }
+  .out .kv { grid-template-columns: 110px 1fr; font-size: 14px; }
+  .out .kv div:nth-child(even) { overflow-wrap: anywhere; }
+  .sig { font-family: ui-monospace, monospace; letter-spacing: -2px; color: var(--accent); }
+  .sig b { color: var(--line); font-weight: 400; }
+  label.chk { display: flex; gap: 8px; align-items: center; color: var(--dim); }
+  label.chk input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .res { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+  .res:first-child { border-top: 0; } .res b { flex: none; width: 22px; text-align: center; }
+  .res .ok { color: var(--ok); } .res .bad { color: var(--danger); } .res .na { color: var(--dim); }
+  .res small { display: block; color: var(--dim); overflow-wrap: anywhere; }
 
   /* PIN pad */
   #pin { position: fixed; inset: 0; display: none; place-items: center; z-index: 20; background: rgba(4,5,9,.96); }
@@ -216,6 +231,67 @@
       <div class="card">
         <h2>Volume <span id="volVal"></span></h2>
         <input type="range" id="vol" min="0" max="100">
+      </div>
+    </section>
+
+    <section class="sec" data-tab="Network">
+      <div class="card">
+        <h2>Status</h2>
+        <div class="row" style="margin-bottom:6px">
+          <div class="grow net-sum" id="netSummary">Loading…</div>
+          <button data-act="netRefresh">Refresh</button>
+        </div>
+        <div class="msg" id="netMsg" style="margin:0 0 6px"></div>
+        <div id="netDevices"></div>
+      </div>
+      <div class="card" id="wifiCard" style="display:none">
+        <h2>Wi-Fi</h2>
+        <div class="row">
+          <button id="wifiOn" data-act="wifiRadio" data-v="1">Wi-Fi on</button>
+          <button id="wifiOff" data-act="wifiRadio" data-v="0">Wi-Fi off</button>
+          <div class="grow"></div>
+          <button data-act="wifiScan">Scan for networks</button>
+        </div>
+        <div id="wifiList"></div>
+        <label class="f">Network name</label>
+        <input type="text" id="wifiSsid" data-osk autocomplete="off" spellcheck="false">
+        <label class="f">Password (leave empty for an open network)</label>
+        <div class="row">
+          <input class="grow" type="password" id="wifiPw" data-osk autocomplete="off" spellcheck="false">
+          <button data-act="pwShow" id="pwShow">Show</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label class="chk"><input type="checkbox" id="wifiHidden"> Hidden network</label>
+          <div class="grow"></div>
+          <button class="pri" data-act="wifiConnect">Connect</button>
+        </div>
+        <div class="msg" id="wifiMsg"></div>
+        <div id="wifiSaved"></div>
+      </div>
+      <div class="card" id="ipCard">
+        <h2>IP settings</h2>
+        <label class="f">Adapter</label>
+        <select id="ipDev"></select>
+        <div class="row" style="margin-top:10px">
+          <button id="ipAuto" data-act="ipMethod" data-v="auto">Automatic (DHCP)</button>
+          <button id="ipManual" data-act="ipMethod" data-v="manual">Static</button>
+        </div>
+        <div id="ipStatic">
+          <label class="f">Address with prefix length</label>
+          <input type="text" id="ipAddr" data-osk spellcheck="false" placeholder="192.168.1.50/24">
+          <div class="two">
+            <div><label class="f">Gateway</label><input type="text" id="ipGw" data-osk spellcheck="false" placeholder="192.168.1.1"></div>
+            <div><label class="f">DNS servers</label><input type="text" id="ipDns" data-osk spellcheck="false" placeholder="1.1.1.1 8.8.8.8"></div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="pri" data-act="ipSave">Save &amp; apply</button></div>
+        <div class="msg" id="ipMsg"></div>
+      </div>
+      <div class="card">
+        <h2>Network test</h2>
+        <p class="hint">Checks each step from this cabinet to the game: adapter, router, DNS, internet and the game server.</p>
+        <button class="pri" data-act="netTest">Run test</button>
+        <div id="netTestOut" style="margin-top:10px"></div>
       </div>
     </section>
 
@@ -429,6 +505,7 @@ function pollLive(on) {
 }
 function showTab(t) {
   pollLive(t === "Lights");
+  if (t === "Network") loadNet();
   $$(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".sec").forEach(s => s.classList.toggle("on", s.dataset.tab === t));
 }
@@ -564,7 +641,116 @@ function rgbPatch() {
   return out;
 }
 
+/* ------------------------------------------------------------------ network */
+let net = null, ipSel = "auto", ipFor = null;  // ipFor: adapter the IP form was last filled from
+const NET_STATE = { connected: "Connected", disconnected: "Disconnected", unavailable: "No cable / not ready",
+  unmanaged: "Not managed by NetworkManager", connecting: "Connecting…" };
+const CONNECTIVITY = { full: ["Online", ""], limited: ["Connected, but no internet", "warn"],
+  portal: ["Needs a sign-in page (captive portal)", "warn"], none: ["Offline", "bad"], unknown: ["Checking…", "dim"] };
+async function loadNet(quiet) {
+  if (!quiet) msg("#netMsg", "");
+  try { net = await api("/api/net/status", {}); drawNet(); }
+  catch (e) { msg("#netMsg", e.message, "err"); }
+}
+function signal(n) { const b = Math.round(n / 25); return `<span class="sig">${"▮".repeat(b)}<b>${"▮".repeat(4 - b)}</b></span>`; }
+function drawNet() {
+  if (!net.available) {
+    $("#netSummary").textContent = "NetworkManager is not installed, so the network can't be changed here.";
+    $("#netDevices").innerHTML = ""; $("#wifiCard").style.display = "none"; $("#ipCard").style.display = "none"; return;
+  }
+  const [label, kind] = CONNECTIVITY[net.connectivity] || [net.connectivity || "Unknown", "dim"];
+  $("#netSummary").innerHTML = `<span class="pill ${kind}">${esc(label)}</span>`;
+  $("#netDevices").innerHTML = net.devices.map(d => `
+    <div class="out ${d.state.startsWith("connected") ? "" : "off"}">
+      <div class="out-h">
+        <div class="t"><div>${esc(d.device)} · ${d.type === "wifi" ? "Wi-Fi" : "Ethernet"}</div>
+          <small>${esc(NET_STATE[d.state.split(" ")[0]] || d.state)}${d.connection ? " · " + esc(d.connection) : ""}</small></div>
+        <button data-act="netReconnect" data-v="${esc(d.device)}">Reconnect</button>
+      </div>
+      <div class="kv">
+        <div>IP address</div><div>${esc(d.addresses.join(", ") || "none")}</div>
+        <div>Gateway</div><div>${esc(d.gateway || "none")}</div>
+        <div>DNS</div><div>${esc(d.dns.join(", ") || "none")}</div>
+        <div>Settings</div><div>${d.method === "manual" ? "Static" : d.method === "auto" ? "Automatic (DHCP)" : esc(d.method || "—")}</div>
+        <div>MAC</div><div>${esc(d.mac || "—")}</div>
+      </div>
+    </div>`).join("") || '<p class="hint">No network adapters found.</p>';
+  // Wi-Fi
+  const hasWifi = net.devices.some(d => d.type === "wifi");
+  $("#wifiCard").style.display = hasWifi ? "" : "none";
+  $("#wifiOn").classList.toggle("sel", net.wifi); $("#wifiOff").classList.toggle("sel", !net.wifi);
+  $("#wifiSaved").innerHTML = net.saved_wifi.length ? `<label class="f">Saved networks</label>` + net.saved_wifi.map(w => `
+    <div class="game"><div class="t"><div>${esc(w.name)}</div></div>
+      <button class="danger" data-act="wifiForget" data-v="${esc(w.uuid)}">Forget</button></div>`).join("") : "";
+  // IP settings
+  $("#ipCard").style.display = net.devices.length ? "" : "none";
+  const sel = $("#ipDev"), keep = sel.value;
+  sel.innerHTML = net.devices.map(d => `<option value="${esc(d.device)}">${esc(d.device)} (${d.type === "wifi" ? "Wi-Fi" : "Ethernet"})</option>`).join("");
+  if (net.devices.some(d => d.device === keep)) sel.value = keep;
+  if (ipFor !== sel.value) fillIp();  // keep what the operator is typing across status refreshes
+}
+function fillIp() {
+  const d = net?.devices.find(x => x.device === $("#ipDev").value); if (!d) return;
+  ipFor = d.device;
+  setIpMethod(d.method === "manual" ? "manual" : "auto");
+  $("#ipAddr").value = d.static.address || d.addresses[0] || "";
+  $("#ipGw").value = d.static.gateway || d.gateway || "";
+  $("#ipDns").value = d.static.dns || d.dns.join(" ");
+}
+function setIpMethod(m) {
+  ipSel = m;
+  $("#ipAuto").classList.toggle("sel", m === "auto"); $("#ipManual").classList.toggle("sel", m === "manual");
+  $("#ipStatic").style.display = m === "manual" ? "" : "none";
+}
+$("#ipDev").addEventListener("change", fillIp);
+// Run a network change, report it next to its own buttons, then refresh the status
+// now and again shortly after (a new DHCP lease can take a few seconds to show).
+async function netDo(where, busy, fn, done) {
+  msg(where, busy);
+  try { await fn(); msg(where, done, "ok"); } catch (e) { msg(where, e.message, "err"); return; }
+  await loadNet(true);
+  setTimeout(() => loadNet(true), 3000);
+}
+const netActions = {
+  netRefresh: () => { msg("#netMsg", ""); return loadNet(); },
+  netReconnect: v => netDo("#netMsg", `Reconnecting ${v}…`, () => api("/api/net/reconnect", { device: v }), `${v} reconnected.`),
+  wifiRadio: v => netDo("#wifiMsg", v === "1" ? "Turning Wi-Fi on…" : "Turning Wi-Fi off…", () => api("/api/net/wifi/radio", { on: v === "1" }), v === "1" ? "Wi-Fi is on." : "Wi-Fi is off."),
+  async wifiScan() {
+    msg("#wifiMsg", "Scanning…");
+    try {
+      const { networks } = await api("/api/net/scan", { rescan: true });
+      $("#wifiList").innerHTML = `<label class="f">Networks nearby (tap one)</label>` + (networks.map(n => `
+        <div class="game ${n.in_use ? "cur" : ""}"><div class="t"><div>${esc(n.ssid)}</div><small>${n.secure ? "🔒 " + esc(n.security) : "open"}</small></div>
+          ${signal(n.signal)}${n.in_use ? '<span class="pill">CONNECTED</span>' : `<button data-act="wifiPick" data-v="${esc(n.ssid)}">Choose</button>`}</div>`).join("")
+        || '<p class="hint">No networks found.</p>');
+      msg("#wifiMsg", `${networks.length} network${networks.length === 1 ? "" : "s"} found.`, "ok");
+    } catch (e) { msg("#wifiMsg", e.message, "err"); }
+  },
+  wifiPick(v) { $("#wifiSsid").value = v; $("#wifiHidden").checked = false; $("#wifiPw").value = ""; $("#wifiPw").focus(); },
+  pwShow() { const p = $("#wifiPw"), show = p.type === "password"; p.type = show ? "text" : "password"; $("#pwShow").textContent = show ? "Hide" : "Show"; },
+  wifiConnect: () => netDo("#wifiMsg", `Connecting to ${$("#wifiSsid").value}…`, async () => {
+    await api("/api/net/wifi/connect", { ssid: $("#wifiSsid").value, password: $("#wifiPw").value, hidden: $("#wifiHidden").checked });
+    $("#wifiPw").value = ""; osk.hide();
+  }, "Connected."),
+  wifiForget: v => netDo("#wifiMsg", "Forgetting network…", () => api("/api/net/forget", { uuid: v }), "Network forgotten."),
+  ipMethod: v => setIpMethod(v),
+  ipSave: () => netDo("#ipMsg", "Applying IP settings…", async () => {
+    await api("/api/net/ipv4", { device: $("#ipDev").value, method: ipSel, address: $("#ipAddr").value,
+      gateway: $("#ipGw").value, dns: $("#ipDns").value });
+    osk.hide(); ipFor = null;  // refill the form from the applied settings
+  }, "IP settings applied."),
+  async netTest() {
+    $("#netTestOut").innerHTML = '<p class="hint">Testing… (up to 30 seconds)</p>';
+    try {
+      const { results } = await api("/api/net/test", {});
+      $("#netTestOut").innerHTML = results.map(r => `<div class="res"><b class="${r.ok === true ? "ok" : r.ok === false ? "bad" : "na"}">${r.ok === true ? "✓" : r.ok === false ? "✗" : "•"}</b>
+        <div>${esc(r.name)}<small>${esc(r.detail)}</small></div></div>`).join("");
+    } catch (e) { $("#netTestOut").innerHTML = `<p class="msg err">${esc(e.message)}</p>`; }
+  },
+};
+
 const actions = {
+  ...netActions,
   close: () => closeOps(false),
   async setGame() {
     msg("#gameMsg", "Loading game info…");
@@ -649,17 +835,20 @@ $("#ops").addEventListener("click", async e => {
 
 /* ------------------------------------------------------------------ on-screen keyboard */
 const osk = (() => {
-  const el = $("#osk"); let target = null, shift = false;
-  const rows = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm./:", ["⇧", "_", "space", "⌫", "Done"]];
+  const el = $("#osk"); let target = null, shift = false, sym = false;
+  const letters = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm./:", ["⇧", "#+=", "_", "space", "⌫", "Done"]];
+  // Symbols too, for Wi-Fi passwords.
+  const symbols = ["1234567890", "!@#$%^&*()", "~`+=[]{}\\|", ";'\",<>?/:", ["ABC", "-", "_", "space", "⌫", "Done"]];
   function draw() {
-    el.innerHTML = rows.map(r => `<div class="r">${[...(Array.isArray(r) ? r : r.split(""))].map(k =>
-      `<button class="${k.length > 1 ? "w" : ""}" data-k="${k}">${k === "space" ? "␣" : shift && k.length === 1 ? k.toUpperCase() : k}</button>`).join("")}</div>`).join("");
+    el.innerHTML = (sym ? symbols : letters).map(r => `<div class="r">${[...(Array.isArray(r) ? r : r.split(""))].map(k =>
+      `<button class="${k.length > 1 ? "w" : ""}" data-k="${esc(k)}">${k === "space" ? "␣" : shift && k.length === 1 ? esc(k.toUpperCase()) : esc(k)}</button>`).join("")}</div>`).join("");
   }
   el.addEventListener("pointerdown", e => e.preventDefault()); // keep input focus
   el.addEventListener("click", e => {
     const k = e.target.dataset.k; if (!k || !target) return;
     if (k === "Done") return hide();
     if (k === "⇧") { shift = !shift; return draw(); }
+    if (k === "#+=" || k === "ABC") { sym = k === "#+="; shift = false; return draw(); }
     const v = target.value, s = target.selectionStart ?? v.length, t = target.selectionEnd ?? v.length;
     let ins = k === "space" ? " " : k === "⌫" ? "" : shift ? k.toUpperCase() : k;
     if (k === "⌫") { const a = s === t ? Math.max(0, s - 1) : s; target.value = v.slice(0, a) + v.slice(t); target.setSelectionRange?.(a, a); }

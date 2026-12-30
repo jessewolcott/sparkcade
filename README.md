@@ -60,7 +60,7 @@ Hold the operator key and the menu slides over the running game. It's built for 
 | Display | Any HDMI/DisplayPort monitor. USB touchscreens work without setup. |
 | Operator key | A keyswitch wired to a USB arcade encoder ("zero delay" board) or a USB keyboard encoder. |
 | Lights (optional) | An ESP32 running WLED and a WS2812/SK6812 LED strip, on the same network. Or a USB RGB controller that OpenRGB supports. |
-| Network | Ethernet is recommended. Wi-Fi works, but it has to be set up before locking down (see below). |
+| Network | Ethernet is recommended. Wi-Fi works too: join a network from **Ops → Network**. |
 
 ## Install on a mini PC
 
@@ -162,6 +162,7 @@ This turns a keyswitch wired between GPIO17 and GND into the operator key.
 | Display | Landscape / portrait / flipped, cursor auto-hide |
 | Lights | Cabinet layout: add WLED controllers and OpenRGB devices, order them, set position, reverse, on/off and per-output effect, with a live preview of every output. Meters for loudness, bass, mids, treble and beat, *playing* and *idle* profiles (effect, colour, brightness, speed or beat sensitivity), idle timeout, preview |
 | Sound | Master volume |
+| Network | Status of each adapter (IP, gateway, DNS, MAC) with Reconnect, Wi-Fi scan / join / forget, DHCP or static IP, and a network test (adapter, router, DNS, internet, game server, clock) that also spots firewalls inspecting HTTPS |
 | Operator | Key name, hold time, PIN |
 | System | IP address, restart kiosk, reboot, shut down (each needs two taps) |
 
@@ -295,6 +296,10 @@ same-origin event stream. If a PIN is set, the token only works after the PIN is
 must carry the token in a custom header with a JSON body, and requests from other origins are rejected.
 So the game, or anything else in the browser, can't change settings.
 
+To change network settings, the daemon (running as `kiosk`) is allowed NetworkManager actions by a polkit rule
+(`/etc/polkit-1/rules.d/50-sparkcade-network.rules`), limited to the kiosk user's own local session. The ops menu
+token still guards every network request.
+
 ## Repository layout
 
 ```
@@ -366,7 +371,6 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
 
 ## Known limitations
 
-- There's no Wi-Fi setup screen in the ops menu yet. Use Ethernet, or set Wi-Fi up before installing.
 - The auto-install stick is x86-64 only. For a Raspberry Pi, use `install.sh` as above.
 - Games depend on Unity's player host (`play-prod.struckd.com`). If Unity changes it, update `FRAME_URL` in
   `server.py` and the Chromium policy.

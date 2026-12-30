@@ -1,0 +1,9 @@
+// SparkCade: let the kiosk daemon change network settings from the ops menu
+// (Wi-Fi, static IP, reconnect). Only NetworkManager actions, only the kiosk user,
+// only from its own local session. The ops menu itself is locked by the operator key.
+polkit.addRule(function (action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+        subject.user === "kiosk" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

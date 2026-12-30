@@ -5,6 +5,7 @@ Runs inside the kiosk's Sway session as the `kiosk` user and provides:
   * the local wrapper page that full-screens the Unity Spark game in an iframe
   * the operator (ops) menu API, unlocked only by the physical operator key
   * RGB lighting, screen rotation, volume, cursor and power control
+  * network status, Wi-Fi, IP settings and a connectivity test (network.py)
   * input activity tracking (idle/attract lighting, idle game reload)
 
 Listens on 127.0.0.1 only. Uses only the Python standard library, plus the
@@ -27,6 +28,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import network
 import rgb
 
 HERE = Path(__file__).resolve().parent
@@ -634,6 +636,25 @@ class App:
                 raise ValueError("bad action")
             power(action)
             return {"ok": True}
+
+        # Network toolkit (network.py raises NetError, a ValueError, with a message for the operator).
+        if path == "/api/net/status":
+            return network.status()
+        if path == "/api/net/scan":
+            return {"networks": network.wifi_scan(bool(body.get("rescan", True)))}
+        if path == "/api/net/wifi/connect":
+            return network.wifi_connect(body.get("ssid"), body.get("password", ""), bool(body.get("hidden")))
+        if path == "/api/net/wifi/radio":
+            return network.wifi_radio(bool(body.get("on")))
+        if path == "/api/net/forget":
+            return network.forget(body.get("uuid"))
+        if path == "/api/net/reconnect":
+            return network.reconnect(body.get("device"))
+        if path == "/api/net/ipv4":
+            return network.set_ipv4(body.get("device"), body.get("method"), body.get("address", ""),
+                                    body.get("gateway", ""), body.get("dns", ""))
+        if path == "/api/net/test":
+            return network.test()
         return None
 
 
