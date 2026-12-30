@@ -1,0 +1,33 @@
+name: Installer ISO
+
+# Builds the unattended SparkCade installer image (installer/build-iso.sh) and
+# keeps it as a run artifact. Get it on Windows with installer/Get-InstallerIso.ps1.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - rootfs/**
+      - installer/**
+      - .github/workflows/installer-iso.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install xorriso
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso
+      - name: Build the installer image
+        env:
+          # Optional repository secrets; without them the admin account is locked.
+          ADMIN_PASSWORD: ${{ secrets.SPARKCADE_ADMIN_PASSWORD }}
+          TIMEZONE: ${{ vars.SPARKCADE_TIMEZONE }}
+        run: bash installer/build-iso.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sparkcade-installer-iso
+          path: out/sparkcade-installer.iso
+          compression-level: 0
+          retention-days: 30

@@ -5,3 +5,4 @@ image/mkosi.output/
 image/mkosi.cache/
 image/mkosi.extra/opt/
 .DS_Store
+out/

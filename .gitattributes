@@ -1,0 +1,8 @@
+# Everything here runs on Linux: keep LF line endings even in a Windows checkout.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.gif binary
+*.jpg binary
+*.png binary
+*.raw binary
+*.iso binary

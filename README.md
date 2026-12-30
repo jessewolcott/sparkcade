@@ -69,7 +69,47 @@ Hold the operator key and the menu slides over the running game. It's built for 
 - **USB and network boot:** **Off**, once installation is done.
 - **Firmware/setup password:** set one. Software can't stop someone from booting a USB stick otherwise.
 
-### 2. Option A: install on Debian (recommended)
+### 2. Option A: auto-install USB stick (easiest)
+A USB stick that sets up a mini PC with no questions asked. It's the Debian 13 netinst image with this repository
+and a preseed file added. You need a USB stick of 2 GB or more, and Ethernet on the mini PC.
+
+> [!WARNING]
+> Booting the stick **erases the mini PC's internal disk** after a 10-second countdown. The stick isn't touched.
+> Don't leave it plugged into a PC you want to keep.
+
+**Get the image (Windows).** Every push to `main` that changes `install.sh`, `rootfs/` or `installer/` builds
+`sparkcade-installer.iso` with GitHub Actions ([Installer ISO](.github/workflows/installer-iso.yml)). Download the newest build with the
+[GitHub CLI](https://cli.github.com/) (`winget install GitHub.cli`, then `gh auth login`):
+```powershell
+.\installer\Get-InstallerIso.ps1          # newest successful build -> out\sparkcade-installer.iso
+.\installer\Get-InstallerIso.ps1 -Build   # start a new build of main first, wait, then download
+.\installer\Get-InstallerIso.ps1 -Local   # build on this PC with WSL instead
+```
+On Linux, or in WSL, build it yourself: `sudo apt install xorriso curl openssl`, then `installer/build-iso.sh`.
+
+**Write the stick.** Use [Rufus](https://rufus.ie/) and pick **DD Image** mode when it asks (ISO mode breaks the boot
+menu), or [balenaEtcher](https://etcher.balena.io/). Both need admin rights. Everything on the stick is erased.
+
+**Install.**
+1. Plug the stick and an Ethernet cable into the mini PC and boot from USB (often F7, F11 or F12 at power-on).
+2. Wait. The installer picks the largest internal disk, installs Debian, then runs `install.sh`. Nothing asks
+   for input. It takes 10–30 minutes, depending on the network.
+3. When the PC **switches itself off**, pull out the stick and power it on. It boots into the game.
+
+The install log is at `/var/log/sparkcade-install.log` on the new system.
+
+**Build options** (environment variables for `build-iso.sh`, or repository settings for the CI build):
+
+| Setting | Default | CI |
+|---|---|---|
+| `ADMIN_PASSWORD`: password for the `sparkadmin` user (in the `sudo` group) | none: the account is locked, as root is | secret `SPARKCADE_ADMIN_PASSWORD` |
+| `TIMEZONE` | `America/New_York` | variable `SPARKCADE_TIMEZONE` |
+| `--no-openrgb` (flag) | OpenRGB installed | edit the workflow |
+
+The repository is public, so anyone signed in to GitHub can download the CI image. If you set an admin password,
+use a strong one: its hash is inside the image.
+
+### 2. Option B: install on Debian by hand
 1. Install **Debian 13 (trixie)** from the [netinst image](https://www.debian.org/distrib/netinst).
    On the software selection screen, untick every desktop and leave only *standard system utilities*.
 2. *(Wi-Fi only)* Connect to Wi-Fi now, for example with `nmtui` after the installer below adds NetworkManager, or during the Debian install.
@@ -79,7 +119,7 @@ Hold the operator key and the menu slides over the running game. It's built for 
    ```
    The installer adds graphics, video and Wi-Fi drivers, sets everything up, and reboots into the game.
 
-### 2. Option B: flash a pre-built disk image
+### 2. Option C: flash a pre-built disk image
 Build it on any Linux machine with mkosi v24+:
 ```bash
 sudo apt install mkosi systemd-repart systemd-boot
@@ -253,6 +293,7 @@ So the game, or anything else in the browser, can't change settings.
 install.sh                          Installer for Debian 13 / Raspberry Pi OS
 tests/                              Lighting tests (fake OpenRGB and WLED, synthesized music)
 docs/                               README graphics, screenshots, render-lights-gif.py (makes lights.gif)
+installer/                          Auto-install USB stick: build-iso.sh, preseed, boot menus, Get-InstallerIso.ps1
 image/                              mkosi config for a bootable x86-64 UEFI disk image
 rootfs/                             Files copied onto the target system
   opt/sparkcade/server.py           Daemon: wrapper page, ops API, operator key, lights, rotation, volume, power
@@ -312,11 +353,14 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
   - real WLED and OpenRGB hardware and the `sparkcade-openrgb` service;
   - audio capture with `parec` on PipeWire, and how beat detection feels with real game music;
   - the Raspberry Pi GPIO key;
-  - the mkosi image build.
+  - the mkosi image build;
+  - the auto-install USB stick on a real mini PC.
 
 ## Known limitations
 
 - There's no Wi-Fi setup screen in the ops menu yet. Use Ethernet, or set Wi-Fi up before installing.
+  The auto-install stick needs Ethernet.
+- The auto-install stick is x86-64 only. For a Raspberry Pi, use `install.sh` as above.
 - Games depend on Unity's player host (`play-prod.struckd.com`). If Unity changes it, update `FRAME_URL` in
   `server.py` and the Chromium policy.
 - Unity Play's terms apply to the games you run.
