@@ -101,7 +101,7 @@ cp -R --preserve=mode,timestamps "$HERE/rootfs/." /
 done
 chown -R root:root /opt/sparkcade /etc/chromium /etc/sudoers.d/sparkcade
 chmod 440 /etc/sudoers.d/sparkcade
-chmod 755 /opt/sparkcade/launch.sh /opt/sparkcade/server.py /opt/sparkcade/openrgb-server.sh
+chmod 755 /opt/sparkcade/launch.sh /opt/sparkcade/server.py /opt/sparkcade/openrgb-server.sh /opt/sparkcade/apply_conf.py
 install -d -o kiosk -g kiosk -m 750 /var/lib/sparkcade
 # Raspberry Pi OS ships Chromium as chromium-browser with policies in the same place;
 # Debian's package reads /etc/chromium/policies. Cover both.
@@ -112,6 +112,8 @@ visudo -cf /etc/sudoers.d/sparkcade >/dev/null
 log "Locking down consoles"
 systemctl set-default graphical.target
 systemctl enable sparkcade.service
+# Applies sparkcade.conf at boot, but only on a live USB (/etc/sparkcade/live).
+systemctl enable sparkcade-conf.service
 systemctl mask getty@tty1.service getty@tty2.service getty@tty3.service \
   getty@tty4.service getty@tty5.service getty@tty6.service \
   serial-getty@ttyS0.service autovt@.service || true

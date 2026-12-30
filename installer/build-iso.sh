@@ -11,7 +11,8 @@
 #   ADMIN_PASSWORD   password for the "sparkadmin" user (default: locked account)
 #   TIMEZONE         e.g. America/Chicago (default: America/New_York)
 #
-# Needs: bash, curl, xorriso, openssl, sha256sum, and docker unless --online
+# Needs: bash, curl, xorriso, openssl, sha256sum, mkfs.vfat + mcopy (dosfstools,
+# mtools), and docker unless --online
 # (Linux or WSL; also used by CI).
 set -euo pipefail
 
@@ -35,8 +36,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-for tool in curl xorriso openssl sha256sum; do
-  command -v "$tool" >/dev/null || { echo "missing tool: $tool (sudo apt install xorriso curl openssl)" >&2; exit 1; }
+for tool in curl xorriso openssl sha256sum mkfs.vfat mcopy; do
+  command -v "$tool" >/dev/null || { echo "missing tool: $tool (sudo apt install xorriso curl openssl dosfstools mtools)" >&2; exit 1; }
 done
 if [ "$ONLINE" = 0 ] && ! command -v docker >/dev/null; then
   echo "missing tool: docker (needed to bundle the packages; or build with --online)" >&2; exit 1
@@ -116,6 +117,9 @@ sed -e "s|@ADMIN_HASH@|$hash|" -e "s|@TIMEZONE@|$TIMEZONE|" "$HERE/preseed.cfg" 
   | sed -e 's/\r$//' -e "/^#@$drop-BEGIN/,/^#@$drop-END/d" -e '/^#@/d' > "$STAGE/preseed.cfg"
 printf 'INSTALL_ARGS="%s"\nLOCK_ADMIN=%s\n' "${INSTALL_ARGS# }" "$lock" > "$STAGE/sparkcade/options"
 
+log "Making the SPARKCADE settings partition"
+bash "$HERE/make-conf-fs.sh" "$STAGE/sparkcade-conf.img"
+
 log "Writing the installer image"
 DEST="$OUT/sparkcade-installer.iso"
 rm -f "$DEST"
@@ -128,7 +132,10 @@ xorriso -indev "$ISO" -outdev "$DEST" \
   -map "$STAGE/grub.cfg" /boot/grub/grub.cfg \
   -map "$STAGE/isolinux.cfg" /isolinux/isolinux.cfg \
   -rm /md5sum.txt -- \
-  -boot_image any replay
+  -boot_image any replay \
+  -append_partition 3 0x0e "$STAGE/sparkcade-conf.img"
+# Partition 3 is the SPARKCADE settings partition (FAT): it shows up as a drive on
+# Windows once the stick is written, so sparkcade.conf can be edited before installing.
 
 log "Done"
 echo "  $DEST ($(du -h "$DEST" | cut -f1))"

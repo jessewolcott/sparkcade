@@ -1,0 +1,16 @@
+[Unit]
+Description=SparkCade live USB: apply sparkcade.conf from the SPARKCADE partition
+# Only on a live USB (installer/build-live.sh creates this file). Installed cabinets
+# apply the stick's settings once, at install time.
+ConditionPathExists=/etc/sparkcade/live
+After=local-fs.target systemd-udev-settle.service
+Before=NetworkManager.service network-pre.target sparkcade.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/sparkcade/apply_conf.py --from-label SPARKCADE --scrub
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

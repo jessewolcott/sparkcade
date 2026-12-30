@@ -34,11 +34,57 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
 fi
 
-# install.sh's output goes to /var/log/sparkcade-install.log on the new system.
-# If it fails, $DEST stays (bundled packages included) and the admin account stays
-# unlocked, so it can be rerun by hand: sudo bash /opt/sparkcade-installer/install.sh
-in-target sh -c "bash $DEST/install.sh --no-reboot $INSTALL_ARGS >/var/log/sparkcade-install.log 2>&1"
+# The stick's SPARKCADE partition (FAT, editable on any PC) holds sparkcade.conf, the
+# settings for this cabinet, and gets the install log back. Find it among the
+# partitions of the disk the installer booted from.
+CONF_MNT=/media/sparkcade-conf
+CONF_RW=0
+src=$(grep ' /cdrom ' /proc/mounts | head -n1 | cut -d' ' -f1); src=${src#/dev/}
+srcdisk=$src
+for p in /sys/block/*/"$src"; do [ -e "$p" ] && srcdisk=$(basename "$(dirname "$p")"); done
+mkdir -p "$CONF_MNT"
+for part in /sys/block/"$srcdisk"/"$srcdisk"*; do
+  [ -e "$part" ] || continue
+  dev=/dev/$(basename "$part")
+  if mount -t vfat -o rw "$dev" "$CONF_MNT" 2>/dev/null; then CONF_RW=1
+  elif mount -t vfat -o ro "$dev" "$CONF_MNT" 2>/dev/null; then CONF_RW=0
+  else continue; fi
+  [ -f "$CONF_MNT/sparkcade.conf" ] && { logger -t sparkcade "settings partition: $dev (rw=$CONF_RW)"; break; }
+  umount "$CONF_MNT"
+done
+CONF=""
+if grep -q " $CONF_MNT " /proc/mounts; then
+  CONF="$CONF_MNT/sparkcade.conf"
+  cp "$CONF" "/target$DEST/sparkcade.conf"
+  chmod 600 "/target$DEST/sparkcade.conf"  # may hold passwords
+fi
 
-rm -rf "/target$DEST"
-[ "$LOCK_ADMIN" = 1 ] && in-target passwd -l sparkadmin
-exit 0
+# install.sh's output goes to /var/log/sparkcade-install.log on the new system (and
+# to the stick's logs/ folder). If it fails, $DEST stays (bundled packages included)
+# and the admin account stays unlocked, so it can be rerun by hand:
+#   sudo bash /opt/sparkcade-installer/install.sh
+LOG=/target/var/log/sparkcade-install.log
+status=0
+in-target sh -c "bash $DEST/install.sh --no-reboot $INSTALL_ARGS >/var/log/sparkcade-install.log 2>&1" || status=$?
+
+if [ "$status" = 0 ]; then
+  [ "$LOCK_ADMIN" = 1 ] && in-target passwd -l sparkadmin
+  if [ -n "$CONF" ]; then
+    # Settings from the stick (admin password, Wi-Fi, game, PIN...). A bad value stops
+    # nothing: it is reported in the log and the defaults stay.
+    echo "==> Applying sparkcade.conf from the stick" >> "$LOG"
+    in-target python3 /opt/sparkcade/apply_conf.py "$DEST/sparkcade.conf" --force --scrub >> "$LOG" 2>&1 || true
+    # Put the version with the admin password erased back on the stick.
+    [ "$CONF_RW" = 1 ] && cp "/target$DEST/sparkcade.conf" "$CONF" 2>/dev/null || true
+  fi
+  rm -rf "/target$DEST"
+fi
+
+if [ -n "$CONF" ] && [ "$CONF_RW" = 1 ]; then
+  name=$(cat /target/etc/hostname 2>/dev/null || echo sparkcade)
+  mkdir -p "$CONF_MNT/logs"
+  cp "$LOG" "$CONF_MNT/logs/install-$name-$(date +%Y%m%d-%H%M).log" 2>/dev/null || true
+  sync
+fi
+grep -q " $CONF_MNT " /proc/mounts && umount "$CONF_MNT"
+exit "$status"

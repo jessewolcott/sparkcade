@@ -8,24 +8,30 @@
   pushed to main, so push your changes first.
 
   -Build  starts a new CI build of main, waits for it, then downloads it.
-  -Local  builds on this PC with WSL instead (needs a working WSL distro).
+  -Live   gets the live USB image (sparkcade-live.img) instead: SparkCade runs
+          straight from the stick, nothing is installed on the PC.
+  -Local  builds the installer on this PC with WSL instead (needs a working WSL distro).
 
 .EXAMPLE
   .\installer\Get-InstallerIso.ps1
 .EXAMPLE
   .\installer\Get-InstallerIso.ps1 -Build
+.EXAMPLE
+  .\installer\Get-InstallerIso.ps1 -Live
 #>
 [CmdletBinding()]
 param(
     [switch]$Build,
+    [switch]$Live,
     [switch]$Local,
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'out')
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $workflow = 'installer-iso.yml'
-$artifact = 'sparkcade-installer-iso'
-$iso = Join-Path $OutDir 'sparkcade-installer.iso'
+$artifact = if ($Live) { 'sparkcade-live-img' } else { 'sparkcade-installer-iso' }
+$iso = Join-Path $OutDir $(if ($Live) { 'sparkcade-live.img' } else { 'sparkcade-installer.iso' })
+if ($Live -and $Local) { throw '-Live comes from the CI build only (it needs KVM); drop -Local.' }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 if ($Local) {
@@ -61,7 +67,7 @@ else {
             if (-not $runId) { throw 'No successful build yet. Run again with -Build.' }
         }
         Remove-Item $iso -ErrorAction SilentlyContinue
-        Write-Host "Downloading the ISO from run $runId..."
+        Write-Host "Downloading $(Split-Path $iso -Leaf) from run $runId..."
         gh run download $runId --name $artifact --dir $OutDir
         if ($LASTEXITCODE) { throw 'Download failed (artifacts expire after 30 days; run again with -Build).' }
     }
@@ -71,5 +77,7 @@ else {
 $size = '{0:N0} MB' -f ((Get-Item $iso).Length / 1MB)
 Write-Host ""
 Write-Host "Ready: $iso ($size)" -ForegroundColor Green
-Write-Host "Next: write it to a USB stick with Rufus (choose 'DD Image' mode) or balenaEtcher,"
-Write-Host "plug the stick into the mini PC (no network needed), and boot from USB."
+Write-Host "Next: write it to a USB stick with Rufus (choose 'DD Image' mode) or balenaEtcher."
+Write-Host "Then edit sparkcade.conf on the stick's SPARKCADE drive (Wi-Fi, admin password, game...)."
+if ($Live) { Write-Host "Boot the PC from the stick: SparkCade runs from it, nothing is installed." }
+else { Write-Host "Plug the stick into the mini PC (no network needed) and boot from USB: it installs and powers off." }

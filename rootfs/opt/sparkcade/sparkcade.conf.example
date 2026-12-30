@@ -1,0 +1,49 @@
+# SparkCade settings
+#
+# Edit this file on any computer (Notepad is fine), save it, then boot the stick.
+#   * Auto-install stick: applied once, when the cabinet is installed.
+#   * Live USB: applied at startup whenever this file has changed.
+# Leave a value empty to keep the default (or, on a live USB, what is already set).
+# Put comments on their own lines: a "#" after a value is part of the value.
+
+[system]
+# Name of the cabinet on the network.
+hostname = sparkcade
+# Time zone, e.g. America/New_York, America/Chicago, America/Denver, America/Los_Angeles
+timezone = America/New_York
+# Password for the "sparkadmin" maintenance account (8 characters or more).
+# Empty: the account stays locked. It is erased from this file once applied.
+admin_password =
+
+[wifi]
+# Wi-Fi network to join automatically. Empty: no Wi-Fi (use Ethernet).
+ssid =
+# Empty for an open network.
+password =
+# yes if the network does not broadcast its name.
+hidden = no
+
+[ethernet]
+# dhcp (automatic) or static
+mode = dhcp
+# For static only: address with prefix length, router, and DNS servers.
+address =
+gateway =
+dns =
+
+[game]
+# A play.unity.com game link (or just the game ID).
+link = https://play.unity.com/en/games/0848f937-4cfe-4137-a614-cbac2d6331be/lon-xon-lonxon
+
+[operator]
+# Key that opens the operator menu (Linux input name), and how long to hold it.
+key = KEY_F9
+hold_ms = 1000
+# 4 to 8 digit PIN for the operator menu. Empty: no PIN.
+pin =
+
+[display]
+# Screen rotation: 0, 90, 180 or 270
+orientation = 0
+# Starting volume, 0 to 100
+volume = 80

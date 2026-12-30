@@ -1,7 +1,8 @@
 name: Installer ISO
 
-# Builds the unattended SparkCade installer image (installer/build-iso.sh) and
-# keeps it as a run artifact. Get it on Windows with installer/Get-InstallerIso.ps1.
+# Builds the unattended SparkCade installer image (installer/build-iso.sh) and the
+# live USB image (installer/build-live.sh, which runs that installer in a VM), and
+# keeps both as run artifacts. Get them on Windows with installer/Get-InstallerIso.ps1.
 on:
   workflow_dispatch:
   push:
@@ -17,8 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install xorriso
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xorriso dosfstools mtools \
+            qemu-system-x86 ovmf gdisk e2fsprogs
       - name: Build the installer image
         env:
           # Optional repository secrets; without them the admin account is locked.
@@ -30,4 +34,17 @@ jobs:
           name: sparkcade-installer-iso
           path: out/sparkcade-installer.iso
           compression-level: 0
+          retention-days: 30
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build the live USB image
+        run: sudo bash installer/build-live.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sparkcade-live-img
+          path: out/sparkcade-live.img
+          compression-level: 1   # mostly empty space, which compresses to almost nothing
           retention-days: 30
