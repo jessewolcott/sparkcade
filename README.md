@@ -150,7 +150,7 @@ This turns a keyswitch wired between GPIO17 and GND into the operator key.
 ## Using it
 
 ### Operator key
-- By default, **hold F12 for 1 second** to open the ops menu. Press it again (or tap *Close & resume*) to go back to the game.
+- By default, **hold F9 for 1 second** to open the ops menu (F9 is a key Chromium does not use). Press it again (or tap *Close & resume*) to go back to the game.
 - To use an arcade button, open **Ops → Operator** and enter its Linux input name. Examples: `BTN_TRIGGER_HAPPY1`, `BTN_START`, `KEY_SCROLLLOCK`.
   To find a button's name, plug in a keyboard, open a console before installing, and run `sudo evtest`.
 - You can set a 4–8 digit PIN. The menu then asks for it on an on-screen keypad.

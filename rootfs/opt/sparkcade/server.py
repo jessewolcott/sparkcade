@@ -299,7 +299,7 @@ class InputWatcher(threading.Thread):
                 pass
 
     def _key_code(self, evdev):
-        name = self.cfg.get()["operator"].get("key", "KEY_F12")
+        name = self.cfg.get()["operator"].get("key", "KEY_F9")
         return evdev.ecodes.ecodes.get(name)
 
     def _handle(self, evdev, ev):
@@ -585,7 +585,7 @@ class App:
                 op = {}
                 if "key" in o:
                     if not re.fullmatch(r"(KEY|BTN)_[A-Z0-9_]+", o["key"]):
-                        raise ValueError("Key must look like KEY_F12 or BTN_START")
+                        raise ValueError("Key must look like KEY_F9 or BTN_START")
                     op["key"] = o["key"]
                 if "hold_ms" in o:
                     op["hold_ms"] = max(0, min(10000, int(o["hold_ms"])))

@@ -138,9 +138,9 @@ if [ "$IS_PI" = 1 ]; then
   CFG=/boot/firmware/config.txt
   grep -q '^disable_splash=1' "$CFG" || echo 'disable_splash=1' >> "$CFG"
   if [ -n "$GPIO_KEY" ]; then
-    # Turn a GPIO-wired keyswitch into the operator key: GPIO -> KEY_F12 (code 88).
+    # Turn a GPIO-wired keyswitch into the operator key: GPIO -> KEY_F9 (code 67).
     sed -i '/# sparkcade-operator-key/,+1d' "$CFG"
-    printf '# sparkcade-operator-key\ndtoverlay=gpio-key,gpio=%s,active_low=1,gpio_pull=up,keycode=88,label="OPERATOR"\n' \
+    printf '# sparkcade-operator-key\ndtoverlay=gpio-key,gpio=%s,active_low=1,gpio_pull=up,keycode=67,label="OPERATOR"\n' \
       "$GPIO_KEY" >> "$CFG"
   fi
 fi
@@ -162,7 +162,7 @@ cat <<EOF
 
 SparkCade is installed.
   * Default game: LỘN XỘN (lonxon)
-  * Operator key: hold F12 for 1 second${GPIO_KEY:+ (also GPIO $GPIO_KEY)} to open the ops menu
+  * Operator key: hold F9 for 1 second${GPIO_KEY:+ (also GPIO $GPIO_KEY)} to open the ops menu
   * Config is stored in /var/lib/sparkcade/config.json
 
 EOF
