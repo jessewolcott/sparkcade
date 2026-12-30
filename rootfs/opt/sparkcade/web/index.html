@@ -508,6 +508,7 @@ function showTab(t) {
   if (t === "Network") loadNet();
   $$(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".sec").forEach(s => s.classList.toggle("on", s.dataset.tab === t));
+  $("#ops .body").scrollTop = 0;  // the tabs share one scroll area
 }
 
 async function openOps() {
@@ -855,7 +856,14 @@ const osk = (() => {
     else { target.value = v.slice(0, s) + ins + v.slice(t); const p = s + ins.length; target.setSelectionRange?.(p, p); }
     target.dispatchEvent(new Event("input"));
   });
-  function show(t) { target = t; draw(); el.classList.add("show"); }
+  function show(t) {
+    target = t; draw(); el.classList.add("show");
+    // Keep the field visible above the keyboard (the body has room to scroll for this).
+    requestAnimationFrame(() => {
+      const r = t.getBoundingClientRect(), top = el.getBoundingClientRect().top;
+      if (r.bottom > top - 16) t.closest(".body")?.scrollBy({ top: r.bottom - top + 80, behavior: "smooth" });
+    });
+  }
   function hide() { el.classList.remove("show"); target?.blur(); target = null; }
   document.addEventListener("focusin", e => { if (e.target.matches?.("[data-osk]")) show(e.target); });
   return { hide };

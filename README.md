@@ -25,16 +25,40 @@
 
 ## The operator menu
 
-Hold the operator key and the menu slides over the running game. It's built for touchscreens: big buttons, an on-screen keyboard, and a PIN pad.
+Hold the operator key (F9 by default) and the menu slides over the running game. It's built for touchscreens: big buttons, an on-screen keyboard, and a PIN pad.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/ops-game.jpg" alt="Ops menu: game tab with saved games"></td>
-    <td width="50%"><img src="docs/ops-lights.jpg" alt="Ops menu: cabinet layout with four light outputs and a live rainbow preview flowing across them"></td>
+    <td width="50%"><img src="docs/screenshots/ops-game.jpg" alt="Ops menu, Game tab: add a game by link, the saved game list, reload and idle auto-reload"></td>
+    <td width="50%"><img src="docs/screenshots/ops-lights.jpg" alt="Ops menu, Lights tab: cabinet layout with four light outputs and a live rainbow preview flowing across them"></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Game:</b> paste a Unity Play link, then switch between saved games</sub></td>
     <td align="center"><sub><b>Lights:</b> cabinet layout with a live preview</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ops-network.jpg" alt="Ops menu, Network tab: adapter status with IP, gateway, DNS and MAC, Reconnect, and DHCP or static IP settings"></td>
+    <td><img src="docs/screenshots/ops-network-test.jpg" alt="Network test results: adapter, router, DNS and internet pass; the game server check explains that a firewall is inspecting HTTPS"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Network:</b> status, Wi-Fi, DHCP or static IP</sub></td>
+    <td align="center"><sub><b>Network test:</b> checks each step to the game and says what's wrong</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ops-display.jpg" alt="Ops menu, Display tab: landscape, portrait and flipped orientation buttons, and cursor auto-hide"></td>
+    <td><img src="docs/screenshots/ops-system.jpg" alt="Ops menu, System tab: IP address, restart kiosk, reboot and shut down"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Display:</b> rotate for a portrait or landscape cabinet</sub></td>
+    <td align="center"><sub><b>System:</b> restart, reboot or shut down</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ops-operator.jpg" alt="Ops menu, Operator tab: operator key name, hold time, and PIN settings"></td>
+    <td><img src="docs/screenshots/ops-pin.jpg" alt="Operator PIN pad with three digits entered"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Operator:</b> pick the key or arcade button, hold time and PIN</sub></td>
+    <td align="center"><sub><b>PIN pad:</b> shown after the key when a PIN is set</sub></td>
   </tr>
 </table>
 
@@ -51,6 +75,9 @@ Hold the operator key and the menu slides over the running game. It's built for 
 - **Game switching.** Paste any `play.unity.com` game link. The kiosk keeps a list of saved games.
 - **Arcade niceties.** Volume control, reload after idle time, a "waiting for network" screen, and reboot/shutdown buttons.
 - **Touch friendly.** The ops menu has an on-screen keyboard and PIN pad, so no keyboard is needed in the cabinet.
+- **Network tools.** Join Wi-Fi, set a static IP, reconnect, and run a step-by-step network test from the ops menu.
+- **Set up from a text file.** Put the Wi-Fi network, game, PIN, admin password and more in `sparkcade.conf` on the USB stick before you boot it.
+- **Offline install or live USB.** The auto-install stick carries every package, so installing needs no network. Or run SparkCade straight from a stick, with nothing installed.
 
 ## Recommended hardware (x86 mini PC)
 
@@ -93,29 +120,34 @@ older, smaller image that downloads everything during the install and needs Ethe
 **Write the stick.** Use [Rufus](https://rufus.ie/) and pick **DD Image** mode when it asks (ISO mode breaks the boot
 menu), or [balenaEtcher](https://etcher.balena.io/). Both need admin rights. Everything on the stick is erased.
 
+**Edit the settings (optional).** After writing, unplug the stick and plug it back in. Windows shows a small drive
+called **SPARKCADE**. Open `sparkcade.conf` on it in Notepad and fill in what you need (see
+[The settings file](#the-settings-file)), for example the Wi-Fi network and an admin password. Save, then eject the stick.
+
 **Install.**
 1. Plug the stick into the mini PC and boot from USB (often F7, F11 or F12 at power-on). No network cable needed.
-2. Wait. The installer picks the largest internal disk, installs Debian, then runs `install.sh`. Nothing asks
-   for input. It takes about 10–20 minutes.
+2. Wait. The installer picks the largest internal disk, installs Debian, then runs `install.sh` and applies
+   `sparkcade.conf`. Nothing asks for input. It takes about 5–20 minutes.
 3. When the PC **switches itself off**, pull out the stick and power it on. It boots into the game.
 
-The install log is at `/var/log/sparkcade-install.log` on the new system. If `install.sh` fails there, the installer
-stops with *"Execution of preseeded command late.sh failed"*; the setup files stay in `/opt/sparkcade-installer`
-(bundled packages included) so you can sign in as `sparkadmin` and rerun `sudo bash /opt/sparkcade-installer/install.sh`.
-That needs an admin password set at build time (below). The installed system is on Debian 13's release packages;
-run `sudo apt update && sudo apt full-upgrade` once it's online to get security updates.
+The install log is saved twice: on the new system at `/var/log/sparkcade-install.log`, and on the stick's SPARKCADE
+drive in `logs/`, so you can read it on any PC. If `install.sh` fails, the installer stops with *"Execution of
+preseeded command late.sh failed"*. The setup files stay in `/opt/sparkcade-installer` (bundled packages included),
+so you can sign in as `sparkadmin` and rerun `sudo bash /opt/sparkcade-installer/install.sh`. That needs an admin
+password set at build time (below): `sparkcade.conf` is only applied once `install.sh` succeeds. The installed system uses Debian 13's release packages.
+Once it's online, run `sudo apt update && sudo apt full-upgrade` to get security updates.
 
 **Build options** (environment variables for `build-iso.sh`, or repository settings for the CI build):
 
 | Setting | Default | CI |
 |---|---|---|
-| `ADMIN_PASSWORD`: password for the `sparkadmin` user (in the `sudo` group) | none: the account is locked, as root is | secret `SPARKCADE_ADMIN_PASSWORD` |
+| `ADMIN_PASSWORD`: password for the `sparkadmin` user (in the `sudo` group). `admin_password` in `sparkcade.conf` is easier and overrides it | none: the account is locked, as root is | secret `SPARKCADE_ADMIN_PASSWORD` |
 | `TIMEZONE` | `America/New_York` | variable `SPARKCADE_TIMEZONE` |
 | `--no-openrgb` (flag) | OpenRGB installed | edit the workflow |
 | `--online` (flag): don't bundle packages; the install downloads them and needs Ethernet | packages bundled | edit the workflow |
 
-The repository is public, so anyone signed in to GitHub can download the CI image. If you set an admin password,
-use a strong one: its hash is inside the image.
+The repository is public, so anyone signed in to GitHub can download the CI image. If you set an admin password
+at build time, use a strong one: its hash is inside the image. A password in `sparkcade.conf` stays on your stick only.
 
 ### 2. Option B: install on Debian by hand
 1. Install **Debian 13 (trixie)** from the [netinst image](https://www.debian.org/distrib/netinst).
@@ -127,7 +159,27 @@ use a strong one: its hash is inside the image.
    ```
    The installer adds graphics, video and Wi-Fi drivers, sets everything up, and reboots into the game.
 
-### 2. Option C: flash a pre-built disk image
+### 2. Option C: live USB (nothing installed)
+SparkCade runs straight from a USB stick, and the PC's own disk is never touched. This is handy for trying a
+cabinet out, or for a PC you also use for something else. You need a USB stick of **8 GB or more**; a fast one
+(USB 3) helps, since everything runs from it.
+
+```powershell
+.\installer\Get-InstallerIso.ps1 -Live     # newest CI build -> out\sparkcade-live.img
+```
+The live image is built by CI: it boots the installer ISO in a VM and installs onto an image file
+([build-live.sh](installer/build-live.sh), needs KVM). Write `sparkcade-live.img` with Rufus (DD Image mode) or
+balenaEtcher, edit `sparkcade.conf` on the SPARKCADE drive if you like, and boot the PC from the stick.
+
+On a live USB, `sparkcade-conf.service` reads `sparkcade.conf` at every startup and applies it **whenever the file
+has changed**. To change the Wi-Fi network or the game, edit the file on any PC and boot again. Changes made in the
+ops menu are kept on the stick too.
+
+### 2. Option D: flash a pre-built disk image
+> [!NOTE]
+> This mkosi build isn't kept up to date with `install.sh`: its package list is older, and it still asks for
+> `openrgb`, which Debian 13 doesn't have. Option A is the supported route.
+
 Build it on any Linux machine with mkosi v24+:
 ```bash
 sudo apt install mkosi systemd-repart systemd-boot
@@ -167,6 +219,70 @@ This turns a keyswitch wired between GPIO17 and GND into the operator key.
 | System | IP address, restart kiosk, reboot, shut down (each needs two taps) |
 
 Settings are saved in `/var/lib/sparkcade/config.json`.
+
+The **Wi-Fi card** appears only when the PC has a Wi-Fi adapter that NetworkManager can use. The installer adds
+firmware for Intel, Realtek, Atheros, Broadcom and MediaTek adapters. If the card is missing, the adapter needs a
+driver or firmware Debian doesn't ship; a USB Wi-Fi adapter or Ethernet gets around it.
+
+### The settings file
+The USB stick (installer or live) has a small FAT drive called **SPARKCADE** that Windows, macOS and Linux can all
+open. It holds `sparkcade.conf`, a plain text file, so you can set a cabinet up without a keyboard:
+
+```ini
+[system]
+hostname = sparkcade
+timezone = America/New_York
+admin_password =          ; 8+ characters. Erased from the file once applied
+
+[wifi]
+ssid =
+password =
+hidden = no
+
+[ethernet]
+mode = dhcp               ; or static, with address (10.0.0.50/24), gateway, dns
+
+[game]
+link = https://play.unity.com/en/games/0848f937-4cfe-4137-a614-cbac2d6331be/lon-xon-lonxon
+
+[operator]
+key = KEY_F9
+hold_ms = 1000
+pin =
+
+[display]
+orientation = 0           ; 0, 90, 180 or 270
+volume = 80
+```
+*(The `;` notes above are for this page only. In the real file, put comments on their own line, starting with
+`#`: anything after a value is part of the value.)*
+
+- **Empty values keep the default**, or on a live USB, whatever is already set.
+- **Auto-install stick:** applied once, at the end of the install.
+- **Live USB:** applied at startup whenever the file has changed since last time.
+- **All or nothing.** If any value is wrong (say, a 3-digit PIN), nothing in the file is applied and the cabinet
+  keeps its defaults. The install still finishes; its log in `logs/` on the stick lists each problem.
+- Once applied, the admin password is blanked in the file on the stick. **The Wi-Fi password stays in it**, so keep
+  the stick somewhere safe.
+
+On the cabinet, [apply_conf.py](rootfs/opt/sparkcade/apply_conf.py) writes the hostname, time zone, admin
+password and NetworkManager profiles, and merges the game, operator and display settings into `config.json`.
+
+## Troubleshooting
+
+<p align="center">
+  <img src="docs/screenshots/waiting-for-network.jpg" width="480" alt="Kiosk screen with a spinner, the game name LỘN XỘN (lonxon), and the text Waiting for network">
+</p>
+
+- **"Waiting for network…" doesn't go away.** The cabinet can't reach the game server. Hold the operator key, open
+  **Network** and tap **Run test**. It checks each step (adapter, router, DNS, internet, game server, clock) and says
+  which one fails.
+- **"Certificate rejected" on the game server step.** A firewall is inspecting HTTPS (common on office and school
+  networks). Ask for an exception for `play-prod.struckd.com` and `play.unity.com`, or use another network. A wrong
+  clock causes the same error; the test shows the time.
+- **The operator key does nothing.** Check the key name in **Operator**. A key Chromium uses itself (F11, F12) is a
+  poor choice. To find a button's name, run `sudo evtest` from a maintenance session.
+- **The install stopped with "late.sh failed".** Read the log in `logs/` on the stick's SPARKCADE drive.
 
 ## Lighting
 
@@ -304,12 +420,21 @@ token still guards every network request.
 
 ```
 install.sh                          Installer for Debian 13 / Raspberry Pi OS
-tests/                              Lighting tests (fake OpenRGB and WLED, synthesized music)
-docs/                               README graphics, screenshots, render-lights-gif.py (makes lights.gif)
-installer/                          Auto-install USB stick: build-iso.sh, preseed, boot menus, Get-InstallerIso.ps1
-image/                              mkosi config for a bootable x86-64 UEFI disk image
+tests/                              Tests: lights (fake OpenRGB and WLED, synthesized music), operator key,
+                                    network (fake nmcli), settings file
+docs/                               README graphics, render-lights-gif.py (makes lights.gif)
+  screenshots/                      Ops menu screenshots, taken in a VM running the real image
+installer/                          USB sticks
+  build-iso.sh                      Auto-install ISO: Debian netinst, preseed, bundled packages, SPARKCADE drive
+  make-conf-fs.sh                   Builds the SPARKCADE FAT drive with sparkcade.conf and a README
+  build-live.sh                     Live USB image: installs the ISO into an image file in a VM
+  late.sh, pick-disk.sh, preseed.cfg  Run by the Debian installer
+  Get-InstallerIso.ps1              Downloads the newest CI build on Windows (-Live for the live image)
+image/                              mkosi config for a bootable x86-64 UEFI disk image (not kept up to date)
 rootfs/                             Files copied onto the target system
   opt/sparkcade/server.py           Daemon: wrapper page, ops API, operator key, lights, rotation, volume, power
+  opt/sparkcade/network.py          NetworkManager (nmcli) wrapper for the Network tab and the network test
+  opt/sparkcade/apply_conf.py       Applies sparkcade.conf (sparkcade.conf.example is the template)
   opt/sparkcade/rgb.py              Light engine: effects, music mode, WLED and OpenRGB output
   opt/sparkcade/audio.py            Audio capture, loudness and beat detection
   opt/sparkcade/openrgb_sdk.py      OpenRGB SDK client (standard library only)
@@ -319,7 +444,8 @@ rootfs/                             Files copied onto the target system
   opt/sparkcade/sway.conf           Compositor config with no key bindings
   opt/sparkcade/config.default.json Default settings
   etc/chromium/policies/managed/    Chromium lockdown policy
-  etc/systemd/…                     Kiosk service and logind settings
+  etc/systemd/…                     Kiosk service, sparkcade-conf.service (live USB) and logind settings
+  etc/polkit-1/rules.d/             Lets the kiosk user change network settings
 ```
 
 ## Development
@@ -336,7 +462,7 @@ Open <http://127.0.0.1:8080/> in Chrome. To simulate the operator key:
 curl -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/api/dev/operator-key
 ```
 
-Run the lighting tests (no hardware needed):
+Run the tests (no hardware needed):
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -360,14 +486,19 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
 - **Game events tested with a stand-in game:** a fake game page, nested like LỘN XỘN's bridge, sent `start`, `hit` and `color`
   through the kiosk page to a fake OpenRGB device. A message from outside the game frame was ignored. Off by
   default, because Unity Spark games can't send these messages yet.
+- **Tested in a VM** (QEMU/KVM with UEFI, booting the CI-built ISO from a virtual USB stick, no network):
+  - the unattended offline install, start to finish;
+  - the Sway/Chromium session, the waiting screen and the operator key;
+  - every ops menu tab (the screenshots above come from it), including Reconnect, a static IP and the network test.
+- **Tested on a real mini PC:** the auto-install stick boots and installs.
 - **Not yet tested on real hardware:**
-  - `install.sh` and the Sway/Chromium session;
   - rotation;
+  - Wi-Fi joining (the VM has no Wi-Fi adapter);
+  - `sparkcade.conf` and the live USB, end to end;
   - real WLED and OpenRGB hardware and the `sparkcade-openrgb` service;
   - audio capture with `parec` on PipeWire, and how beat detection feels with real game music;
   - the Raspberry Pi GPIO key;
-  - the mkosi image build;
-  - the auto-install USB stick on a real mini PC.
+  - the mkosi image build.
 
 ## Known limitations
 

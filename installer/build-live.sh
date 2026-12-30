@@ -30,8 +30,9 @@ done
 for tool in qemu-system-x86_64 sgdisk mkfs.vfat mcopy losetup; do
   command -v "$tool" >/dev/null || { echo "missing tool: $tool (apt install qemu-system-x86 ovmf gdisk dosfstools mtools)" >&2; exit 1; }
 done
-OVMF_CODE=$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -n1)
-OVMF_VARS=$(ls /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd 2>/dev/null | head -n1)
+OVMF_CODE=""; OVMF_VARS=""
+for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd; do [ -f "$f" ] && { OVMF_CODE=$f; break; }; done
+for f in /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd; do [ -f "$f" ] && { OVMF_VARS=$f; break; }; done
 [ -n "$OVMF_CODE" ] && [ -n "$OVMF_VARS" ] || { echo "missing UEFI firmware (apt install ovmf)" >&2; exit 1; }
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
@@ -42,6 +43,7 @@ cleanup() {
   grep -q " $WORK/root " /proc/mounts && umount "$WORK/root"
   [ -n "$LOOP" ] && losetup -d "$LOOP" 2>/dev/null
   rm -rf "$WORK"
+  true
 }
 trap cleanup EXIT
 
