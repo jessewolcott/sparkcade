@@ -2,14 +2,17 @@
 # Builds out/sparkcade-installer.iso: the Debian 13 netinst image with SparkCade
 # baked in. Booting it on an x86-64 PC wipes the internal disk, installs Debian
 # without asking anything, runs install.sh, and powers off.
+# Every package install.sh needs is bundled on the image, so installing needs
+# no network (--online leaves them out; the PC then needs Ethernet to install).
 #
-#   installer/build-iso.sh [--no-openrgb] [--iso debian-netinst.iso]
+#   installer/build-iso.sh [--no-openrgb] [--online] [--iso debian-netinst.iso]
 #
 # Environment:
 #   ADMIN_PASSWORD   password for the "sparkadmin" user (default: locked account)
 #   TIMEZONE         e.g. America/Chicago (default: America/New_York)
 #
-# Needs: bash, curl, xorriso, openssl, sha256sum (Linux or WSL; also used by CI).
+# Needs: bash, curl, xorriso, openssl, sha256sum, and docker unless --online
+# (Linux or WSL; also used by CI).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -19,12 +22,14 @@ MIRROR="https://cdimage.debian.org/debian-cd/current/amd64/iso-cd"
 TIMEZONE="${TIMEZONE:-America/New_York}"
 INSTALL_ARGS=""
 ISO=""
+ONLINE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-openrgb) INSTALL_ARGS="$INSTALL_ARGS --no-openrgb" ;;
     --iso) ISO="$2"; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --online) ONLINE=1 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -33,6 +38,9 @@ done
 for tool in curl xorriso openssl sha256sum; do
   command -v "$tool" >/dev/null || { echo "missing tool: $tool (sudo apt install xorriso curl openssl)" >&2; exit 1; }
 done
+if [ "$ONLINE" = 0 ] && ! command -v docker >/dev/null; then
+  echo "missing tool: docker (needed to bundle the packages; or build with --online)" >&2; exit 1
+fi
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 mkdir -p "$OUT/cache"
 
@@ -66,13 +74,46 @@ find "$STAGE" -type f -print0 | while IFS= read -r -d '' f; do
 done
 chmod 755 "$STAGE/sparkcade/install.sh" "$STAGE/sparkcade/pick-disk.sh" "$STAGE/sparkcade/late.sh"
 
+if [ "$ONLINE" = 0 ]; then
+  log "Bundling the packages install.sh needs (Debian 13 trixie, amd64)"
+  # Every package and all its dependencies, resolved as if nothing were installed,
+  # from trixie itself (no -updates/-security): the same versions as the netinst
+  # base system, so nothing on the new system has to be upgraded to fit them.
+  # The installed system gets security updates later, once it is online.
+  pkgs="$(bash "$REPO/install.sh" --list-packages)"
+  mkdir -p "$STAGE/sparkcade/repo"
+  docker run --rm --platform linux/amd64 -e PKGS="$pkgs" -e OWNER="$(id -u):$(id -g)" \
+    -v "$STAGE/sparkcade/repo:/repo" debian:trixie bash -euo pipefail -c '
+      printf "Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n" \
+        > /etc/apt/sources.list.d/debian.sources
+      rm -f /etc/apt/sources.list
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends dpkg-dev >/dev/null
+      want=""
+      for p in $PKGS; do
+        if apt-cache show "$p" >/dev/null 2>&1; then want="$want $p"; else echo "  not in trixie, skipped: $p"; fi
+      done
+      : > /tmp/empty-status
+      mkdir -p /repo/partial
+      apt-get -q -o Dir::State::status=/tmp/empty-status -o Dir::Cache::archives=/repo \
+        -o Debug::NoLocking=1 --download-only -y --no-install-recommends install $want >/dev/null
+      rm -rf /repo/partial /repo/lock
+      cd /repo
+      # apt names epoch versions foo_1%3a2.0_amd64.deb, which a file: repo cannot fetch.
+      for f in *%3a*.deb; do if [ -e "$f" ]; then mv "$f" "$(echo "$f" | sed "s/_[0-9]*%3a/_/")"; fi; done
+      dpkg-scanpackages --multiversion . /dev/null > Packages 2>/dev/null
+      echo "  $(ls *.deb | wc -l) packages, $(du -sh . | cut -f1)"
+      chown -R "$OWNER" /repo'
+fi
+
 if [ -n "${ADMIN_PASSWORD:-}" ]; then
   hash="$(openssl passwd -6 "$ADMIN_PASSWORD")"; lock=0
 else
   hash="$(openssl passwd -6 "$(openssl rand -base64 33)")"; lock=1
 fi
+if [ "$ONLINE" = 1 ]; then drop=OFFLINE; else drop=ONLINE; fi
 sed -e "s|@ADMIN_HASH@|$hash|" -e "s|@TIMEZONE@|$TIMEZONE|" "$HERE/preseed.cfg" \
-  | sed 's/\r$//' > "$STAGE/preseed.cfg"
+  | sed -e 's/\r$//' -e "/^#@$drop-BEGIN/,/^#@$drop-END/d" -e '/^#@/d' > "$STAGE/preseed.cfg"
 printf 'INSTALL_ARGS="%s"\nLOCK_ADMIN=%s\n' "${INSTALL_ARGS# }" "$lock" > "$STAGE/sparkcade/options"
 
 log "Writing the installer image"

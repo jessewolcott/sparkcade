@@ -13,8 +13,22 @@ WITH_OPENRGB=1
 REBOOT=1
 CHROOT=0
 
+# Packages. installer/build-iso.sh bundles all of these (--list-packages) so the
+# auto-install stick works without internet.
+BASE_PKGS="sway swaybg chromium python3 python3-evdev curl ca-certificates
+  pipewire pipewire-pulse wireplumber dbus-user-session pulseaudio-utils
+  libgl1-mesa-dri mesa-vulkan-drivers fonts-noto-core fonts-noto-color-emoji
+  polkitd sudo iproute2 xkb-data"
+# Mini PC graphics (Intel/AMD), video decode and common Wi-Fi/Ethernet firmware.
+# Package names vary between Debian releases, so each one is optional.
+AMD64_PKGS="firmware-misc-nonfree firmware-intel-graphics firmware-amd-graphics
+  firmware-realtek firmware-iwlwifi intel-media-va-driver-non-free
+  mesa-va-drivers network-manager wpasupplicant"
+RGB_PKGS="openrgb i2c-tools"
+
 while [ $# -gt 0 ]; do
   case "$1" in
+    --list-packages) echo $BASE_PKGS $AMD64_PKGS $RGB_PKGS; exit 0 ;;
     --gpio-key) GPIO_KEY="$2"; shift ;;
     --no-openrgb) WITH_OPENRGB=0 ;;
     --no-reboot) REBOOT=0 ;;
@@ -36,25 +50,31 @@ IS_PI=0
 log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 if [ "$CHROOT" = 0 ]; then
+if [ -f "$HERE/repo/Packages" ]; then
+  # The auto-install stick carries every package (installer/build-iso.sh): use only
+  # that, so installing needs no network.
+  echo "Using the bundled package repository ($HERE/repo); no internet needed."
+  APT_TMP="$(mktemp -d)"
+  trap 'rm -rf "$APT_TMP"' EXIT
+  mkdir "$APT_TMP/parts"
+  echo "deb [trusted=yes] file:$HERE/repo ./" > "$APT_TMP/sources.list"
+  printf 'Dir::Etc::SourceList "%s";\nDir::Etc::SourceParts "%s";\n' \
+    "$APT_TMP/sources.list" "$APT_TMP/parts" > "$APT_TMP/apt.conf"
+  export APT_CONFIG="$APT_TMP/apt.conf"
+fi
 apt-get update
-apt-get install -y --no-install-recommends \
-  sway swaybg chromium python3 python3-evdev curl ca-certificates \
-  pipewire pipewire-pulse wireplumber dbus-user-session pulseaudio-utils \
-  libgl1-mesa-dri mesa-vulkan-drivers fonts-noto-core fonts-noto-color-emoji \
-  polkitd sudo iproute2 xkb-data
+# shellcheck disable=SC2086  # word splitting of the package lists is intended
+apt-get install -y --no-install-recommends $BASE_PKGS
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
-  # Mini PC graphics (Intel/AMD), video decode and common Wi-Fi/Ethernet firmware.
-  # Package names vary between Debian releases, so each one is optional.
-  for pkg in firmware-misc-nonfree firmware-intel-graphics firmware-amd-graphics \
-             firmware-realtek firmware-iwlwifi intel-media-va-driver-non-free \
-             mesa-va-drivers network-manager wpasupplicant; do
+  for pkg in $AMD64_PKGS; do
     apt-get install -y --no-install-recommends "$pkg" >/dev/null 2>&1 \
       && echo "  installed $pkg" || echo "  skipped $pkg (not available)"
   done
   systemctl enable NetworkManager.service 2>/dev/null || true
 fi
 if [ "$WITH_OPENRGB" = 1 ]; then
-  apt-get install -y --no-install-recommends openrgb i2c-tools \
+  # shellcheck disable=SC2086
+  apt-get install -y --no-install-recommends $RGB_PKGS \
     || echo "WARNING: openrgb not available from apt; install it manually for PC RGB support."
 fi
 fi  # packages are preinstalled by the image builder in --chroot mode

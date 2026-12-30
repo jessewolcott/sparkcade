@@ -71,7 +71,8 @@ Hold the operator key and the menu slides over the running game. It's built for 
 
 ### 2. Option A: auto-install USB stick (easiest)
 A USB stick that sets up a mini PC with no questions asked. It's the Debian 13 netinst image with this repository
-and a preseed file added. You need a USB stick of 2 GB or more, and Ethernet on the mini PC.
+and a preseed file added, plus every package SparkCade needs, so **installing needs no network**. You need a USB
+stick of 4 GB or more. (The game itself streams from Unity, so the cabinet needs internet to play.)
 
 > [!WARNING]
 > Booting the stick **erases the mini PC's internal disk** after a 10-second countdown. The stick isn't touched.
@@ -85,18 +86,24 @@ and a preseed file added. You need a USB stick of 2 GB or more, and Ethernet on 
 .\installer\Get-InstallerIso.ps1 -Build   # start a new build of main first, wait, then download
 .\installer\Get-InstallerIso.ps1 -Local   # build on this PC with WSL instead
 ```
-On Linux, or in WSL, build it yourself: `sudo apt install xorriso curl openssl`, then `installer/build-iso.sh`.
+On Linux, or in WSL, build it yourself: `sudo apt install xorriso curl openssl` plus Docker (used to download the
+packages for the stick), then `installer/build-iso.sh`. Without Docker, `installer/build-iso.sh --online` makes the
+older, smaller image that downloads everything during the install and needs Ethernet on the mini PC.
 
 **Write the stick.** Use [Rufus](https://rufus.ie/) and pick **DD Image** mode when it asks (ISO mode breaks the boot
 menu), or [balenaEtcher](https://etcher.balena.io/). Both need admin rights. Everything on the stick is erased.
 
 **Install.**
-1. Plug the stick and an Ethernet cable into the mini PC and boot from USB (often F7, F11 or F12 at power-on).
+1. Plug the stick into the mini PC and boot from USB (often F7, F11 or F12 at power-on). No network cable needed.
 2. Wait. The installer picks the largest internal disk, installs Debian, then runs `install.sh`. Nothing asks
-   for input. It takes 10–30 minutes, depending on the network.
+   for input. It takes about 10–20 minutes.
 3. When the PC **switches itself off**, pull out the stick and power it on. It boots into the game.
 
-The install log is at `/var/log/sparkcade-install.log` on the new system.
+The install log is at `/var/log/sparkcade-install.log` on the new system. If `install.sh` fails there, the installer
+stops with *"Execution of preseeded command late.sh failed"*; the setup files stay in `/opt/sparkcade-installer`
+(bundled packages included) so you can sign in as `sparkadmin` and rerun `sudo bash /opt/sparkcade-installer/install.sh`.
+That needs an admin password set at build time (below). The installed system is on Debian 13's release packages;
+run `sudo apt update && sudo apt full-upgrade` once it's online to get security updates.
 
 **Build options** (environment variables for `build-iso.sh`, or repository settings for the CI build):
 
@@ -105,6 +112,7 @@ The install log is at `/var/log/sparkcade-install.log` on the new system.
 | `ADMIN_PASSWORD`: password for the `sparkadmin` user (in the `sudo` group) | none: the account is locked, as root is | secret `SPARKCADE_ADMIN_PASSWORD` |
 | `TIMEZONE` | `America/New_York` | variable `SPARKCADE_TIMEZONE` |
 | `--no-openrgb` (flag) | OpenRGB installed | edit the workflow |
+| `--online` (flag): don't bundle packages; the install downloads them and needs Ethernet | packages bundled | edit the workflow |
 
 The repository is public, so anyone signed in to GitHub can download the CI image. If you set an admin password,
 use a strong one: its hash is inside the image.
@@ -359,7 +367,6 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
 ## Known limitations
 
 - There's no Wi-Fi setup screen in the ops menu yet. Use Ethernet, or set Wi-Fi up before installing.
-  The auto-install stick needs Ethernet.
 - The auto-install stick is x86-64 only. For a Raspberry Pi, use `install.sh` as above.
 - Games depend on Unity's player host (`play-prod.struckd.com`). If Unity changes it, update `FRAME_URL` in
   `server.py` and the Chromium policy.
