@@ -120,7 +120,9 @@ log "Writing the installer image"
 DEST="$OUT/sparkcade-installer.iso"
 rm -f "$DEST"
 # "-boot_image any replay" keeps Debian's BIOS, UEFI and USB (hybrid) boot setup.
+# -uid/-gid 0: files added to the image are root's, not the builder's (uid 1001 on CI).
 xorriso -indev "$ISO" -outdev "$DEST" \
+  -uid 0 -gid 0 \
   -map "$STAGE/preseed.cfg" /preseed.cfg \
   -map "$STAGE/sparkcade" /sparkcade \
   -map "$STAGE/grub.cfg" /boot/grub/grub.cfg \

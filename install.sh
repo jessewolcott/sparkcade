@@ -18,11 +18,12 @@ CHROOT=0
 BASE_PKGS="sway swaybg chromium python3 python3-evdev curl ca-certificates
   pipewire pipewire-pulse wireplumber dbus-user-session pulseaudio-utils
   libgl1-mesa-dri mesa-vulkan-drivers fonts-noto-core fonts-noto-color-emoji
-  polkitd sudo iproute2 xkb-data systemd-timesyncd"
+  polkitd sudo iproute2 iputils-ping xkb-data systemd-timesyncd"
 # Mini PC graphics (Intel/AMD), video decode and common Wi-Fi/Ethernet firmware.
 # Package names vary between Debian releases, so each one is optional.
 AMD64_PKGS="firmware-misc-nonfree firmware-intel-graphics firmware-amd-graphics
-  firmware-realtek firmware-iwlwifi intel-media-va-driver-non-free
+  firmware-realtek firmware-iwlwifi firmware-atheros firmware-brcm80211
+  firmware-mediatek intel-media-va-driver-non-free
   mesa-va-drivers network-manager wpasupplicant"
 RGB_PKGS="openrgb i2c-tools"
 
@@ -89,7 +90,15 @@ for g in video render input audio plugdev i2c gpio; do
 done
 
 log "Installing SparkCade files"
-cp -a "$HERE/rootfs/." /
+# Never keep the source's owner: on the auto-install stick it is whoever built the
+# image (uid 1001 on CI, the same uid as the kiosk user here), and copying onto /
+# would also hand that owner existing directories such as / and /etc.
+cp -R --preserve=mode,timestamps "$HERE/rootfs/." /
+# Every path rootfs touches is root's. This also repairs systems installed by
+# earlier versions, which used cp -a.
+(cd "$HERE/rootfs" && find . -print0) | while IFS= read -r -d '' p; do
+  chown -h root:root "/${p#./}"
+done
 chown -R root:root /opt/sparkcade /etc/chromium /etc/sudoers.d/sparkcade
 chmod 440 /etc/sudoers.d/sparkcade
 chmod 755 /opt/sparkcade/launch.sh /opt/sparkcade/server.py /opt/sparkcade/openrgb-server.sh

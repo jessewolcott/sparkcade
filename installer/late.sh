@@ -11,8 +11,10 @@ LOCK_ADMIN=1
 [ -f "$SRC/options" ] && . "$SRC/options"
 
 mkdir -p "/target$DEST"
-cp -a "$SRC/install.sh" "$SRC/rootfs" "/target$DEST/"
-[ -d "$SRC/repo" ] && cp -a "$SRC/repo" "/target$DEST/"
+# cp -R without -a: the files on the stick belong to whoever built it (uid 1001 on
+# CI, which is the kiosk user's uid on the new system). Copies are root's.
+cp -R "$SRC/install.sh" "$SRC/rootfs" "/target$DEST/"
+[ -d "$SRC/repo" ] && cp -R "$SRC/repo" "/target$DEST/"
 
 # The installer ran without a network mirror, so the new system has no package
 # sources. Give it Debian's, for security updates once it is online.

@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 STAGE=mkosi.extra/opt/sparkcade-installer
 rm -rf "$STAGE"; mkdir -p "$STAGE"
-cp -a ../install.sh ../rootfs "$STAGE/"
+cp -R ../install.sh ../rootfs "$STAGE/"
 trap 'rm -rf mkosi.extra/opt' EXIT
 mkosi -f build "$@"
 echo "Built: $(pwd)/sparkcade.raw"
