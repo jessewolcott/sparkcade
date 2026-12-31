@@ -46,10 +46,14 @@ mkdir -p "$CONF_MNT"
 for part in /sys/block/"$srcdisk"/"$srcdisk"*; do
   [ -e "$part" ] || continue
   dev=/dev/$(basename "$part")
-  if mount -t vfat -o rw "$dev" "$CONF_MNT" 2>/dev/null; then CONF_RW=1
-  elif mount -t vfat -o ro "$dev" "$CONF_MNT" 2>/dev/null; then CONF_RW=0
-  else continue; fi
-  [ -f "$CONF_MNT/sparkcade.conf" ] && { logger -t sparkcade "settings partition: $dev (rw=$CONF_RW)"; break; }
+  mount -t vfat "$dev" "$CONF_MNT" 2>/dev/null || mount -t vfat -o ro "$dev" "$CONF_MNT" 2>/dev/null || continue
+  if [ -f "$CONF_MNT/sparkcade.conf" ]; then
+    # mount falls back to read-only by itself on a write-protected stick (and still
+    # succeeds), so read the mode it ended up with.
+    grep " $CONF_MNT " /proc/mounts | grep -q " rw," && CONF_RW=1
+    logger -t sparkcade "settings partition: $dev (rw=$CONF_RW)"
+    break
+  fi
   umount "$CONF_MNT"
 done
 CONF=""
@@ -82,9 +86,9 @@ fi
 
 if [ -n "$CONF" ] && [ "$CONF_RW" = 1 ]; then
   name=$(cat /target/etc/hostname 2>/dev/null || echo sparkcade)
-  mkdir -p "$CONF_MNT/logs"
-  cp "$LOG" "$CONF_MNT/logs/install-$name-$(date +%Y%m%d-%H%M).log" 2>/dev/null || true
+  # Best effort: a stick that can't be written to must not fail the install.
+  { mkdir -p "$CONF_MNT/logs" && cp "$LOG" "$CONF_MNT/logs/install-$name-$(date +%Y%m%d-%H%M).log"; } 2>/dev/null || true
   sync
 fi
-grep -q " $CONF_MNT " /proc/mounts && umount "$CONF_MNT"
+grep -q " $CONF_MNT " /proc/mounts && umount "$CONF_MNT" || true
 exit "$status"
