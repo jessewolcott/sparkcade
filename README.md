@@ -25,7 +25,7 @@
 
 ## The operator menu
 
-Hold the operator key (F9 by default) and the menu slides over the running game. It's built for touchscreens: big buttons, an on-screen keyboard, and a PIN pad.
+Hold the operator key (F9 by default) and the screen switches to the operator menu. The game stays loaded behind it and is back when you close the menu. It's built for touchscreens: big buttons, an on-screen keyboard, and a PIN pad.
 
 <table>
   <tr>
@@ -83,7 +83,7 @@ Hold the operator key (F9 by default) and the menu slides over the running game.
 
 | Part | Notes |
 |---|---|
-| Mini PC | Any x86-64 machine with Intel UHD/Iris Xe (N100 class or better) or AMD Radeon integrated graphics. 8 GB RAM, 64 GB+ storage. |
+| Mini PC | Any x86-64 machine with Intel UHD/Iris Xe (N100 class or better) or AMD Radeon integrated graphics. Unity Spark games need **WebGPU**, which Chromium on Linux provides through Vulkan, so the graphics need a Mesa Vulkan driver (Intel and AMD from the last several years have one). 8 GB RAM, 64 GB+ storage. |
 | Display | Any HDMI/DisplayPort monitor. USB touchscreens work without setup. |
 | Operator key | A keyswitch wired to a USB arcade encoder ("zero delay" board) or a USB keyboard encoder. |
 | Lights (optional) | An ESP32 running WLED and a WS2812/SK6812 LED strip, on the same network. Or a USB RGB controller that OpenRGB supports. |
@@ -340,11 +340,12 @@ as you like (up to 16 outputs).
   Two devices with the same name are listed as `Name` and `Name #2`.
 - Old configs with a single controller are converted to a one-output layout on first start.
 
-### Game events (off by default)
-**Unity Spark games can't send these yet.** The support is here and tested with a stand-in game, waiting for the day they can.
-Until then, use the sound-reactive effects. To turn it on, open *Game events* at the bottom of the Lights tab.
+### Game events (off; not reachable at the moment)
+**Unity Spark games can't send these, and since Unity's player stopped allowing itself to be embedded, nothing could relay
+them anyway:** the game now runs as its own page, so its messages never reach a SparkCade page. The light engine, the
+ops menu settings and the Test buttons still work; what's missing is a path from the game. Use the sound-reactive effects.
 
-A game would drive the lights by posting small messages to the kiosk page:
+The design, for reference: a game posts small messages to the page that embeds it:
 
 ```js
 window.top.postMessage({ source: "sparkcade", v: 1, event: "hit", value: 0, color: "#ff2bd6" }, "*");
@@ -364,11 +365,8 @@ window.top.postMessage({ source: "sparkcade", v: 1, event: "hit", value: 0, colo
   colour (they fade over half a second), and picks the reaction and colour for each event. Each row has a **Test** button,
   and the card shows the last event received, which is handy for checking a game's integration.
 - Reactions are drawn on top of whatever effect is running, across the whole track. Outputs with their own effect are left alone.
-- **Security:** messages arrive from a `data:` page inside the game, so their origin is `"null"`. The kiosk page
-  accepts a message only if it comes from a window inside the game frame, then forwards it to the daemon. The daemon
-  checks every field and allows 40 events a second. When enabled, game events also count as player activity, so the lights switch to the
-  *playing* profile when a song starts.
-- No extra bridge is needed: the daemon that already drives WLED and OpenRGB runs the effects.
+- **Security:** the daemon's `/api/lights/event` checks every field, accepts only same-origin requests, and allows 40
+  events a second. When enabled, game events also count as player activity.
 
 ### Controllers
 - **WLED:** SparkCade streams every effect over WLED's realtime UDP protocol (DNRGB, port 21324): 30 fps for animated
@@ -385,18 +383,27 @@ window.top.postMessage({ source: "sparkcade", v: 1, event: "hit", value: 0, colo
 ## How it works
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="Boot chain: power on, systemd, Sway, Chromium kiosk, wrapper page with the game iframe. The sparkcade daemon reads the operator key and drives lights, rotation, volume and power." width="100%">
+  <img src="docs/architecture.svg" alt="Boot chain: power on, systemd, Sway, then two Chromium kiosk windows: the game window running the Unity player, and the ops menu window on its own workspace. The sparkcade daemon reads the operator key, switches between the windows, and drives lights, rotation, volume, network and power." width="100%">
 </p>
 
-The Unity Play page shows each game inside a frame served from Unity's player host. SparkCade loads that player directly:
+The Unity Play page shows each game inside a frame served from Unity's player host. SparkCade opens that player directly:
 
 ```
 https://play-prod.struckd.com/api/v1/games/game/<game-id>/build/latest/frame
 ```
 
-This always serves the latest published build, without the site header or cookie/consent dialogs. The Spark player needs
-cross-origin isolation, so the local wrapper page sends `COOP: same-origin` and
-`COEP: credentialless` headers and embeds the player with `allow="cross-origin-isolated"`.
+This always serves the latest published build, without the site header or cookie/consent dialogs.
+
+**Two windows.** The player only lets Unity's own sites (and a few others) put it in a frame (`Content-Security-Policy:
+frame-ancestors`), so it can't live inside a SparkCade page. Sway runs two Chromium windows instead:
+
+- **Game window** (workspace `game`): starts on `127.0.0.1:8080/play`, which shows "Waiting for network…" until the
+  game server answers, then replaces itself with the player as the top-level page. The player sends its own
+  cross-origin isolation headers. Chromium gets `--enable-unsafe-webgpu --enable-features=Vulkan`, because Spark games
+  need WebGPU. Reloading the game (button, game switch, idle timer) restarts this window's browser.
+- **Ops window** (workspace `ops`): the operator menu at `127.0.0.1:8080/`, titled "SparkCade Operator", which a Sway
+  rule moves to its own workspace. Holding the operator key makes the daemon switch to that workspace; closing the
+  menu switches back. Nothing else can switch workspaces: Sway has no key bindings.
 
 ### Lockdown
 - Sway runs with **no key bindings**, so there's no exit, launcher or window switching. Every window is forced full screen.
@@ -407,10 +414,10 @@ cross-origin isolation, so the local wrapper page sends `COOP: same-origin` and
 - GRUB is hidden and its recovery entries are removed. The daemon only listens on `127.0.0.1`.
 
 ### Ops menu security
-Only the physical key can open the menu. A key press creates a one-time token, delivered to the wrapper page over a
+Only the physical key can open the menu. A key press creates a one-time token, delivered to the ops window over a
 same-origin event stream. If a PIN is set, the token only works after the PIN is entered. Every settings request
 must carry the token in a custom header with a JSON body, and requests from other origins are rejected.
-So the game, or anything else in the browser, can't change settings.
+The game runs in another window on another origin, so it can't change settings.
 
 To change network settings, the daemon (running as `kiosk`) is allowed NetworkManager actions by a polkit rule
 (`/etc/polkit-1/rules.d/50-sparkcade-network.rules`), limited to the kiosk user's own local session. The ops menu
@@ -432,15 +439,16 @@ installer/                          USB sticks
   Get-InstallerIso.ps1              Downloads the newest CI build on Windows (-Live for the live image)
 image/                              mkosi config for a bootable x86-64 UEFI disk image (not kept up to date)
 rootfs/                             Files copied onto the target system
-  opt/sparkcade/server.py           Daemon: wrapper page, ops API, operator key, lights, rotation, volume, power
+  opt/sparkcade/server.py           Daemon: kiosk pages, ops API, operator key, window switching, lights, rotation, volume, power
   opt/sparkcade/network.py          NetworkManager (nmcli) wrapper for the Network tab and the network test
   opt/sparkcade/apply_conf.py       Applies sparkcade.conf (sparkcade.conf.example is the template)
   opt/sparkcade/rgb.py              Light engine: effects, music mode, WLED and OpenRGB output
   opt/sparkcade/audio.py            Audio capture, loudness and beat detection
   opt/sparkcade/openrgb_sdk.py      OpenRGB SDK client (standard library only)
   opt/sparkcade/openrgb-server.sh   Starts OpenRGB headless for sparkcade-openrgb.service
-  opt/sparkcade/web/index.html      Game wrapper and ops menu UI
-  opt/sparkcade/launch.sh           Starts the daemon and keeps Chromium running
+  opt/sparkcade/web/play.html       Game window start page: waits for the network, then opens the player
+  opt/sparkcade/web/index.html      Ops menu window
+  opt/sparkcade/launch.sh           Starts the daemon and keeps both Chromium windows running
   opt/sparkcade/sway.conf           Compositor config with no key bindings
   opt/sparkcade/config.default.json Default settings
   etc/chromium/policies/managed/    Chromium lockdown policy
@@ -473,8 +481,13 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
 
 ## Status
 
-- **Tested** on macOS against the live Unity servers:
-  - the game runs inside the wrapper, cross-origin isolated;
+- **Tested in headless Chrome on a clean network** (GitHub Actions, with the kiosk's Chromium policy), for the
+  two-window design:
+  - the game window waits for the server, then opens the player top-level, cross-origin isolated, nothing blocked;
+  - with the WebGPU switches the player finds a WebGPU adapter and starts the Unity engine. (The runner has no GPU,
+    so its software renderer then times out; actual play needs a real GPU.)
+  - the ops window opens from the operator key.
+- **Tested** on macOS against the live Unity servers (before the two-window change):
   - the ops menu UI;
   - token, PIN and cross-origin lockout;
   - switching games by link, and title lookup;
@@ -483,9 +496,6 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
 - **Tested with fakes** (`tests/`): the OpenRGB SDK client, checked against OpenRGB's own serialization code
   (protocols 0–3, hotplug); beat, bass, mid and treble detection on synthesized music; every effect; the flash limit; spotlights; the light engine end to end at about 30 fps;
   layouts (one continuous track across outputs, reverse, per-output effects, mixed WLED and OpenRGB, config migration).
-- **Game events tested with a stand-in game:** a fake game page, nested like LỘN XỘN's bridge, sent `start`, `hit` and `color`
-  through the kiosk page to a fake OpenRGB device. A message from outside the game frame was ignored. Off by
-  default, because Unity Spark games can't send these messages yet.
 - **Tested in a VM** (QEMU/KVM with UEFI, booting the CI-built ISO from a virtual USB stick, no network):
   - the unattended offline install, start to finish;
   - the Sway/Chromium session, the waiting screen and the operator key;
@@ -494,6 +504,7 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
   - `sparkcade.conf` applied at the end of an install, including from a read-only stick.
 - **Tested on a real mini PC:** the auto-install stick boots and installs.
 - **Not yet tested on real hardware:**
+  - the two-window session under Sway (switching to the ops menu and back), and WebGPU on a real GPU;
   - rotation;
   - Wi-Fi joining (the VM has no Wi-Fi adapter);
   - `sparkcade.conf` and the live USB on a real stick and PC;

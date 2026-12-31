@@ -19,9 +19,11 @@ done
 
 CHROMIUM=$(command -v chromium || command -v chromium-browser)
 
-# One Chromium window, restarted whenever it closes. $1: profile dir name, $2: URL.
+# One Chromium window, restarted whenever it closes. $1: profile dir name, $2: URL,
+# then any extra Chromium switches.
 browser() {
   local profile="$STATE/$1" url=$2
+  shift 2
   mkdir -p "$profile"
   while true; do
     # Never show "Chromium didn't shut down correctly" / restore bubbles.
@@ -41,7 +43,7 @@ browser() {
       --ignore-gpu-blocklist --enable-gpu-rasterization \
       --password-store=basic --disable-sync \
       --check-for-update-interval=31536000 \
-      --app="$url" \
+      --app="$url" "$@" \
       >>"$STATE/$1.log" 2>&1
     sleep 1
   done
@@ -54,4 +56,6 @@ browser() {
 swaymsg -q workspace game
 browser chromium-ops http://127.0.0.1:8080/ &
 sleep 3
-browser chromium http://127.0.0.1:8080/play
+# Unity Spark games need WebGPU, which Chromium on Linux only offers through Vulkan
+# (mesa-vulkan-drivers) and, on most GPUs, only when asked.
+browser chromium http://127.0.0.1:8080/play --enable-unsafe-webgpu --enable-features=Vulkan

@@ -48,13 +48,14 @@
     <text x="804" y="108" class="s">URL allowlist policy,</text>
     <text x="804" y="124" class="s">respawns if closed</text>
 
-    <!-- wrapper with game inside -->
+    <!-- two Chromium windows on two Sway workspaces -->
     <rect x="1032" y="50" width="208" height="134" rx="12" fill="#14101c" stroke="#ff2bd6" stroke-width="2" filter="url(#neon)"/>
-    <text x="1052" y="80" class="t">Wrapper page</text>
-    <text x="1052" y="100" class="m">127.0.0.1:8080</text>
-    <rect x="1048" y="112" width="176" height="58" rx="8" fill="#0a0c18" stroke="#2a2f42"/>
-    <text x="1060" y="136" class="t" style="font-size:15px">Game iframe</text>
-    <text x="1060" y="156" class="m" style="font-size:11px">play-prod.struckd.com</text>
+    <rect x="1048" y="60" width="176" height="54" rx="8" fill="#0a0c18" stroke="#2a2f42"/>
+    <text x="1060" y="82" class="t" style="font-size:15px">Game window</text>
+    <text x="1060" y="101" class="m" style="font-size:11px">play-prod.struckd.com</text>
+    <rect x="1048" y="120" width="176" height="54" rx="8" fill="#0a0c18" stroke="#2a2f42"/>
+    <text x="1060" y="142" class="t" style="font-size:15px">Ops menu window</text>
+    <text x="1060" y="161" class="m" style="font-size:11px">127.0.0.1:8080 · on key</text>
 
     <path d="M250 92 H284" class="flow" marker-end="url(#ah)"><animate attributeName="stroke-dashoffset" from="24" to="0" dur="1s" repeatCount="indefinite"/></path>
     <path d="M498 92 H532" class="flow" marker-end="url(#ah)"><animate attributeName="stroke-dashoffset" from="24" to="0" dur="1s" repeatCount="indefinite"/></path>
