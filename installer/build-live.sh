@@ -5,7 +5,7 @@
 # Then it is marked as a live USB and gets the SPARKCADE settings partition, whose
 # sparkcade.conf is applied at startup whenever it has changed.
 #
-#   sudo installer/build-live.sh [--iso out/sparkcade-installer.iso] [--size 8G]
+#   sudo installer/build-live.sh [--iso out/sparkcade-installer.iso] [--size 7G]
 #
 # Needs root (loop devices), KVM, and: qemu-system-x86_64, OVMF, sgdisk (gdisk),
 # mkfs.vfat + mcopy (dosfstools, mtools), e2fsprogs.
@@ -14,7 +14,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(dirname "$HERE")"
 OUT="${OUT:-$REPO/out}"
 ISO="$OUT/sparkcade-installer.iso"
-SIZE=8G
+SIZE=7G  # fits any "8 GB" stick (about 7.45 GiB), with room for the SPARKCADE drive
 while [ $# -gt 0 ]; do
   case "$1" in
     --iso) ISO="$2"; shift ;;
@@ -53,7 +53,26 @@ truncate -s "$SIZE" "$IMG"
 cp "$OVMF_VARS" "$WORK/vars.fd"
 # The ISO is attached as a removable USB stick, exactly like a real install, so the
 # installer's disk picker skips it and installs onto the image. It powers off when done.
-timeout 2400 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 4096 \
+# If the install hangs (the installer stopped at a question), a screenshot of the
+# installer is saved to $OUT/install-timeout.png shortly before the timeout.
+LIMIT=1800
+(
+  sleep $((LIMIT - 20))
+  python3 - "$WORK/mon.sock" "$WORK/shot.ppm" "$OUT/install-timeout.png" <<'PY' || true
+import socket, sys, time, zlib, struct
+sock, ppm, png = sys.argv[1:]
+s = socket.socket(socket.AF_UNIX); s.connect(sock)
+s.sendall(f"screendump {ppm}\n".encode()); time.sleep(3)
+d = open(ppm, "rb").read().split(maxsplit=4)
+w, h, px = int(d[1]), int(d[2]), d[4]
+raw = b"".join(b"\0" + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
+chunk = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+open(png, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
+) >/dev/null 2>&1 &
+SHOT_PID=$!
+timeout "$LIMIT" qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 4096 \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
   -drive if=pflash,format=raw,file="$WORK/vars.fd" \
   -drive if=none,id=hd,file="$IMG",format=raw -device virtio-blk-pci,drive=hd,bootindex=1 \
@@ -61,7 +80,9 @@ timeout 2400 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 4096 
   -drive if=none,id=stick,file="$ISO",format=raw,readonly=on \
   -device usb-storage,drive=stick,removable=on,bootindex=0 \
   -nic none -display none -serial file:"$WORK/serial.log" \
-  || { echo "The install did not finish (timed out or failed)." >&2; exit 1; }
+  -monitor unix:"$WORK/mon.sock",server,nowait \
+  || { echo "The install did not finish (timed out or failed). See $OUT/install-timeout.png" >&2; exit 1; }
+pkill -P "$SHOT_PID" 2>/dev/null; kill "$SHOT_PID" 2>/dev/null || true
 
 log "Checking the install and marking it as a live USB"
 LOOP=$(losetup -fP --show "$IMG"); sleep 1
