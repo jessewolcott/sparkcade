@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>SparkCade</title>
+<!--
+  Start page of the game window. It waits until the game server answers, then replaces
+  itself with the Unity Spark player as the top-level page. (The player refuses to run
+  inside another site's frame.) Reloading the game restarts this window's browser,
+  which comes back here. The ops menu is a separate window: index.html.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #07080d; color: #eef0f7; overflow: hidden;
+    font: 16px/1.4 "Inter", "Noto Sans", system-ui, sans-serif; user-select: none; cursor: none; }
+  #wait { height: 100%; display: grid; place-items: center; text-align: center; }
+  .ring { width: 72px; height: 72px; margin: 0 auto 20px; border-radius: 50%;
+    border: 4px solid #2a2f42; border-top-color: #00e5ff; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  h1 { font-size: 22px; margin: 0 0 6px; } p { color: #8d93a8; margin: 0; }
+</style>
+</head>
+<body>
+<div id="wait"><div><div class="ring"></div><h1 id="title">Loading…</h1><p id="msg"></p></div></div>
+<script>
+"use strict";
+const show = (title, msg) => { document.getElementById("title").textContent = title; document.getElementById("msg").textContent = msg; };
+for (const ev of ["contextmenu", "dragstart", "selectstart"]) addEventListener(ev, e => e.preventDefault());
+
+async function start() {
+  let st;
+  try { st = await (await fetch("/api/state")).json(); }
+  catch (e) { show("Starting…", ""); return setTimeout(start, 2000); }
+  if (!st.game.frame_url) return show("No game selected", "Hold the operator key to choose a game.");
+  show(st.game.title || "Loading…", "Connecting…");
+  for (;;) {
+    let online = false;
+    try { online = (await (await fetch("/api/health")).json()).online; } catch (e) {}
+    if (online) break;
+    show(st.game.title || "Offline", "Waiting for network…");
+    await new Promise(r => setTimeout(r, 5000));
+  }
+  location.replace(st.game.frame_url);
+}
+
+// A game switch while this page is still waiting: start over with the new game.
+new EventSource("/api/events").addEventListener("reload", () => location.reload());
+start();
+</script>
+</body>
+</html>

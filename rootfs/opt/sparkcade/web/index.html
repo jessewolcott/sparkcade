@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>SparkCade</title>
+<title>SparkCade Operator</title>
+<!-- The ops menu window. Sway keeps it on its own workspace (matched by this exact title)
+     and the daemon switches to it when the operator key is held. The game runs in another
+     window: play.html. -->
 <style>
   :root {
     --bg: #07080d; --panel: #11131c; --panel2: #191c28; --line: #2a2f42;
@@ -13,19 +16,8 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: #000; color: var(--text); overflow: hidden;
     font: 16px/1.4 "Inter", "Noto Sans", system-ui, sans-serif; user-select: none; touch-action: none; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
-
-  /* waiting / offline screen */
-  #wait { position: fixed; inset: 0; display: none; place-items: center; background: var(--bg); text-align: center; }
-  #wait.show { display: grid; }
-  #wait .ring { width: 72px; height: 72px; margin: 0 auto 20px; border-radius: 50%;
-    border: 4px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(1turn); } }
-  #wait h1 { font-size: 22px; margin: 0 0 6px; } #wait p { color: var(--dim); margin: 0; }
-
-  /* ops overlay */
-  #ops { position: fixed; inset: 0; display: none; background: rgba(4,5,9,.92); backdrop-filter: blur(6px);
-    touch-action: auto; z-index: 10; }
+  /* ops menu (the whole window; blank until the operator key opens it) */
+  #ops { position: fixed; inset: 0; display: none; background: var(--bg); touch-action: auto; z-index: 10; }
   #ops.show { display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
   .bar h1 { font-size: 20px; margin: 0; flex: 1; letter-spacing: .04em; }
@@ -125,11 +117,6 @@
 </style>
 </head>
 <body>
-<iframe id="game" allow="cross-origin-isolated; autoplay; fullscreen; gamepad; accelerometer; gyroscope"
-        referrerpolicy="no-referrer"></iframe>
-
-<div id="wait"><div><div class="ring"></div><h1 id="waitTitle">Loading…</h1><p id="waitMsg"></p></div></div>
-
 <div id="ops" role="dialog" aria-label="Operator menu">
   <div class="bar">
     <h1>SPARK<b>CADE</b> · Operator</h1>
@@ -211,7 +198,7 @@
       </div>
       <details class="card">
         <summary>Game events (experimental, not supported by Unity Spark yet)</summary>
-        <p class="hint">Ready for when games can send lighting messages themselves. Leave this off until then; sound-reactive effects work with every game.</p>
+        <p class="hint">For games that send lighting messages themselves. None can at the moment, and Unity's player now runs as its own page, so its messages have no way to reach the kiosk. Leave this off; sound-reactive effects work with every game. The Test buttons still work.</p>
         <div class="row">
           <button id="geOn" data-act="geToggle" data-v="enabled">React to game events</button>
           <button id="geColor" data-act="geToggle" data-v="follow_color">Use the game's colours</button>
@@ -346,57 +333,14 @@
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const game = $("#game");
 let token = null, cfg = null, effects = [], soundEffects = [];
 
-/* ------------------------------------------------------------------ game */
-async function loadGame() {
-  const st = await (await fetch("/api/state")).json();
-  if (!st.game.frame_url) return wait("No game selected", "Press the operator key to choose a game.");
-  wait(st.game.title || "Loading…", "Connecting…");
-  for (;;) {
-    let online = false;
-    try { online = (await (await fetch("/api/health")).json()).online; } catch (e) {}
-    if (online) break;
-    wait(st.game.title || "Offline", "Waiting for network…");
-    await new Promise(r => setTimeout(r, 5000));
-  }
-  game.src = "about:blank";
-  requestAnimationFrame(() => { game.src = st.game.frame_url; });
-  game.onload = () => { if (game.src !== "about:blank") { $("#wait").classList.remove("show"); focusGame(); } };
-}
-function wait(title, msg) { $("#waitTitle").textContent = title; $("#waitMsg").textContent = msg; $("#wait").classList.add("show"); }
-function focusGame() { if (!$("#ops").classList.contains("show")) { game.focus(); try { game.contentWindow.focus(); } catch (e) {} } }
-
-// Block anything that could leave the kiosk from the wrapper itself.
+// Keep the menu from being dragged, selected or zoomed like a web page.
 for (const ev of ["contextmenu", "dragstart", "selectstart", "gesturestart"])
   addEventListener(ev, e => { if (!e.target.closest?.("input")) e.preventDefault(); }, { passive: false });
 addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.altKey || e.metaKey || /^F\d+$/.test(e.key)) e.preventDefault();
-});
-setInterval(focusGame, 3000); // keep keyboard/gamepad focus in the game
-
-/* ------------------------------------------------------------------ game light events */
-// The game posts {source: "sparkcade", v: 1, event, value?, color?} to window.top. It comes from a
-// data: page inside the game, so e.origin is "null": instead we accept only windows that live
-// inside our game iframe, then hand the message to the daemon, which runs the light effects.
-function fromGame(w) {
-  for (let i = 0; w && i < 8; i++) {
-    if (w === game.contentWindow) return true;
-    if (w === w.parent) return false;
-    w = w.parent;
-  }
-  return false;
-}
-let evBudget = 40;
-setInterval(() => { evBudget = 40; }, 1000);
-addEventListener("message", e => {
-  const m = e.data;
-  if (!m || typeof m !== "object" || m.source !== "sparkcade" || m.v !== 1 || !fromGame(e.source)) return;
-  if (evBudget-- <= 0) return;
-  fetch("/api/lights/event", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
-    body: JSON.stringify({ event: m.event, value: m.value ?? null, color: m.color ?? null }) }).catch(() => {});
 });
 
 /* ------------------------------------------------------------------ events */
@@ -404,7 +348,6 @@ function connect() {
   const es = new EventSource("/api/events");
   es.addEventListener("ops_open", e => { const d = JSON.parse(e.data); token = d.token; d.pin_required ? showPin() : openOps(); });
   es.addEventListener("ops_close", () => closeOps(true));
-  es.addEventListener("reload", () => loadGame());
   es.onerror = () => {}; // EventSource reconnects on its own
 }
 
@@ -518,7 +461,7 @@ async function openOps() {
 function closeOps(fromServer) {
   $("#ops").classList.remove("show"); $("#pin").classList.remove("show"); osk.hide();
   if (!fromServer) api("/api/ops/close", {}).catch(() => {});
-  token = null; focusGame();
+  token = null;
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -756,7 +699,7 @@ const actions = {
   async setGame() {
     msg("#gameMsg", "Loading game info…");
     try { render(await api("/api/game/set", { game: $("#gameInput").value })); $("#gameInput").value = ""; osk.hide();
-      msg("#gameMsg", "Game set. It will start when you close this menu.", "ok"); }
+      msg("#gameMsg", "Game set. It is starting behind this menu.", "ok"); }
     catch (e) { msg("#gameMsg", e.message, "err"); }
   },
   async pick(v) { render(await api("/api/game/set", { game: v })); msg("#gameMsg", "Game switched.", "ok"); },
@@ -870,7 +813,6 @@ const osk = (() => {
 })();
 
 connect();
-loadGame();
 </script>
 </body>
 </html>

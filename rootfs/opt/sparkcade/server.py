@@ -2,8 +2,11 @@
 """SparkCade kiosk daemon.
 
 Runs inside the kiosk's Sway session as the `kiosk` user and provides:
-  * the local wrapper page that full-screens the Unity Spark game in an iframe
-  * the operator (ops) menu API, unlocked only by the physical operator key
+  * the game window's start page (play.html: waits for the network, then opens the
+    Unity Spark player full screen as the top-level page)
+  * the ops menu page (index.html), shown in a second Chromium window that Sway keeps
+    on its own workspace until the physical operator key is held
+  * the operator (ops) menu API, unlocked only by the operator key
   * RGB lighting, screen rotation, volume, cursor and power control
   * network status, Wi-Fi, IP settings and a connectivity test (network.py)
   * input activity tracking (idle/attract lighting, idle game reload)
@@ -20,6 +23,7 @@ import queue
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -38,6 +42,8 @@ CONFIG_PATH = STATE_DIR / "config.json"
 DEFAULT_CONFIG_PATH = HERE / "config.default.json"
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+# The Spark player. It only lets Unity's own sites (and a few others) put it in a frame
+# (CSP frame-ancestors), so the kiosk opens it as the game window's top-level page.
 FRAME_URL = "https://play-prod.struckd.com/api/v1/games/game/{id}/build/latest/frame"
 PAGE_URL = "https://play.unity.com/en/games/{id}/game"  # any slug resolves; none 404s
 ORIENTATIONS = (0, 90, 180, 270)
@@ -133,7 +139,7 @@ def local_ips():
 
 # --------------------------------------------------------------------------- events
 class Bus:
-    """Fan-out of server-sent events to connected wrapper pages."""
+    """Fan-out of server-sent events to connected kiosk pages."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -166,7 +172,7 @@ class Ops:
     Pressing the key mints a token delivered over the same-origin event stream.
     If a PIN is configured, the token stays locked until the PIN is entered.
     Every mutating API call must present an unlocked token in a custom header,
-    so the (cross-origin) game iframe cannot change settings.
+    so the game (another origin, in another window) cannot change settings.
     """
 
     def __init__(self, cfg, bus):
@@ -189,6 +195,7 @@ class Ops:
             self.is_open = True
             self.failed = 0
             self.bus.publish("ops_open", {"token": self.token, "pin_required": not self.unlocked})
+            show_ops(True)
 
     def close(self):
         with self.lock:
@@ -197,6 +204,7 @@ class Ops:
     def _close_locked(self):
         self.token, self.unlocked, self.is_open = None, False, False
         self.bus.publish("ops_close")
+        show_ops(False)
 
     def unlock(self, token, pin):
         with self.lock:
@@ -231,6 +239,45 @@ def sway(*cmd):
     except (OSError, subprocess.SubprocessError) as e:
         print(f"swaymsg {' '.join(cmd)} failed: {e}")
         return False
+
+
+# The two Chromium windows (see launch.sh and sway.conf). Sway moves the ops window,
+# titled "SparkCade Operator", to the "ops" workspace; the game window stays on "game".
+GAME_PROFILE = "chromium"  # under STATE_DIR
+
+
+def show_ops(on):
+    """Switch the screen to the ops menu window, or back to the game window."""
+    if on:
+        sway("workspace", "ops")
+    else:
+        sway("workspace", "game")
+        sway('[workspace="game"]', "fullscreen", "enable")
+
+
+def browser_pid(profile_dir, proc=Path("/proc")):
+    """PID of the main Chromium process using this profile (not its helper processes)."""
+    flag = f"--user-data-dir={profile_dir}".encode()
+    for d in proc.glob("[0-9]*"):
+        try:
+            args = (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if flag in args and not any(a.startswith(b"--type=") for a in args):
+            return int(d.name)
+    return None
+
+
+def restart_game_window(bus):
+    """Reload the game: the player is a top-level page we can't script, so restart the
+    game window's browser, and launch.sh opens it again on the current game."""
+    bus.publish("reload")  # play.html pages still waiting for the network (and --dev)
+    pid = browser_pid(STATE_DIR / GAME_PROFILE)
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError as e:
+            print(f"restarting the game window failed: {e}")
 
 
 def apply_display(cfg):
@@ -358,7 +405,7 @@ class Activity(threading.Thread):
             if reload_min and idle_for >= reload_min * 60:
                 if not self.reloaded_for_idle:
                     self.reloaded_for_idle = True
-                    self.bus.publish("reload")
+                    restart_game_window(self.bus)
             else:
                 self.reloaded_for_idle = False
             time.sleep(1)
@@ -431,6 +478,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             return self._send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/play":
+            return self._send(200, (WEB / "play.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state":
             return self._send(200, self.app.public_state())
         if path == "/api/health":
@@ -487,7 +536,8 @@ class Handler(BaseHTTPRequestHandler):
             self.app.ops.toggle()
             return self._send(200, {"ok": True})
         if path == "/api/lights/event":
-            # Lighting messages from the game, relayed by the wrapper page. No ops token needed:
+            # Lighting messages from a game. Nothing relays them since the player became a
+            # top-level page (see README, Game events). No ops token needed:
             # the Origin check above keeps other sites out, and the rate limit keeps it cheap.
             if not self.app.event_allowed():
                 return self._send(429, {"error": "slow down"})
@@ -565,7 +615,7 @@ class App:
             games = [g for g in c["games"] if g["id"] != gid]
             games.insert(0, {"id": gid, "title": title})
             self.cfg.update({"game": {"id": gid, "title": title}, "games": games[:30]})
-            self.bus.publish("reload")
+            restart_game_window(self.bus)
             return self.full_state()
 
         if path == "/api/game/remove":
@@ -575,7 +625,7 @@ class App:
             return self.full_state()
 
         if path == "/api/game/reload":
-            self.bus.publish("reload")
+            restart_game_window(self.bus)
             return {"ok": True}
 
         if path == "/api/settings":
