@@ -490,11 +490,13 @@ To feed the sound-reactive effects from something other than `parec`, set `SPARK
   - the unattended offline install, start to finish;
   - the Sway/Chromium session, the waiting screen and the operator key;
   - every ops menu tab (the screenshots above come from it), including Reconnect, a static IP and the network test.
+  - the live USB image built by CI: it boots into the kiosk and applies `sparkcade.conf` from the SPARKCADE drive;
+  - `sparkcade.conf` applied at the end of an install, including from a read-only stick.
 - **Tested on a real mini PC:** the auto-install stick boots and installs.
 - **Not yet tested on real hardware:**
   - rotation;
   - Wi-Fi joining (the VM has no Wi-Fi adapter);
-  - `sparkcade.conf` and the live USB, end to end;
+  - `sparkcade.conf` and the live USB on a real stick and PC;
   - real WLED and OpenRGB hardware and the `sparkcade-openrgb` service;
   - audio capture with `parec` on PipeWire, and how beat detection feels with real game music;
   - the Raspberry Pi GPIO key;
